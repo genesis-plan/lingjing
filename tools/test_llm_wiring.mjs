@@ -124,6 +124,10 @@ try {
     env: {
       ...process.env,
       PORT: String(APP_PORT),
+      // ⚠️ 2026-10-22 修：llm.js 默认 provider 是 siliconflow；只设 OR_KEY/OR_BASE 不设
+      //   provider 时，镜子会走硅基流动（无 key）→ 失败走兜底模板 → 假模型 0 次调用、全测红。
+      //   必须显式把 provider 指到 openrouter，假模型链路才通（测试自给自足，不依赖外部环境变量）。
+      LINGJING_LLM_PROVIDER: 'openrouter',
       LINGJING_OR_KEY: 'test-fake-key',
       LINGJING_OR_BASE: `http://127.0.0.1:${STUB_PORT}/api/v1/chat/completions`,
       LINGJING_OR_MODEL: 'stub/model-v1',

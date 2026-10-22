@@ -1022,6 +1022,11 @@ function handleEvent(ev){
     if (CH && CH.on) chFinish();        // 挑战模式：额外交给一张结算（不替换课后回顾）
     return;
   }
+  if (ev.type === 'blocked'){
+    // 合规闸门（2026-10-22 落）：课题没开课——不是出错，是边界。安静说明，不留会话。
+    showErr('未开课：' + ev.message); setBusy(false);
+    return;
+  }
   if (ev.type === 'error'){
     showErr('出错了：' + ev.message); setBusy(false);
     if (phase === 'busy'){ setPhase('reply'); setBar('reply'); }
@@ -1123,7 +1128,7 @@ async function startClass(text){
   setPhase('busy'); setBusy(true); setBar('wait'); $('err').style.display = 'none';
   $('work').classList.remove('on'); $('quick').style.display = 'none';
   teacherSay(text); transcript.push('你：' + text);
-  try{ await streamClass('/api/class/start', { lesson: text }); } // 注意：streamClass 内部已拼 API_BASE
+  try{ await streamClass('/api/class/start', { lesson: text, game: !!(CH && CH.on) }); } // 注意：streamClass 内部已拼 API_BASE
   catch(e){ showErr('出错了：' + (e.message || e)); }
   finally{ if (my !== sendSeq) return; setBusy(false); if (phase === 'busy') setPhase('idle'); }
 }

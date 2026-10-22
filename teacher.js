@@ -72,6 +72,7 @@ const coal = require('./coalgebra.js'); // 余代数/互模拟：无限讲授=�
 const fnc = require('./function.js');      // 函数思想算子（fn 已被 functor.js 占用）
 const reflection = require('./public/reflection.js');   // 双稿制确定性反思引擎（总结方法论解耦为独立模块）
 const fidelity = require('./probe-fidelity.js');  // 探测保真：镜子引用先生原话时只准原样引（2026-10-22 落）
+const compliance = require('./compliance.js');  // 合规模块：C 端红线闸门 + 受监管活动提示（2026-10-22 落）
 
 const llm = require('./llm.js');   // LLM 传输层已抽离为独立连接器（见 llm.js）
 const { KEY, MODEL, MODEL_CHAIN, oneCall, orChat, sfChat, llmStatus, llmUsable, markDead, LLM_BUDGET_MS } = llm;
@@ -541,10 +542,12 @@ async function mirrorAsk(st, ctx) {
   const pt = PROBE_TYPES.find((p) => p.key === kind) || PROBE_TYPES[1];
 
   // —— 照：推理模型找缝（内部，绝不展示给用户）——
+  const regHint = compliance.regulatedHint(lessonText); // 受监管活动提示（纯正则，微秒级）
   let gap = '';
   try {
     const g = await sfChat('reason',
-      '你是课堂里的"镜子"。先生刚讲了一句话，你要找出这句话里最值得被追问的一个具体缺口——是空话没例子？概念混淆？机制没讲？还是反例没考虑？只输出这一枚缺口（不超过28字，不要解释、不要编号）。',
+      '你是课堂里的"镜子"。先生刚讲了一句话，你要找出这句话里最值得被追问的一个具体缺口——是空话没例子？概念混淆？机制没讲？还是反例没考虑？只输出这一枚缺口（不超过28字，不要解释、不要编号）。' +
+      (regHint ? `\n（缺口不限于上述四类：${regHint}` : ''),
       `先生原话：「${lessonText}」\n` + (teacherReply ? `本轮补充：「${teacherReply}」\n` : '') +
       `这枚学生进课堂前以为：「${st.mis}」\n本轮要钉的要点：「${target}」\n探测类型：${pt.label}`,
       { maxTokens: 64, temperature: 0.35, deadline });
@@ -711,7 +714,13 @@ function speakersForRound(round, order, maxRounds) {
   return out;
 }
 
-function createSession(lesson, { maxRounds = 4, world } = {}) {
+function createSession(lesson, { maxRounds = 4, world, game = false } = {}) {
+  // 游戏模式（挑战模式）下的两条课堂纪律调整：
+  //   ① **停用信息增益停时**：游戏有自己固定的 3 关与耐心机制，普通课堂的
+  //      "这轮没新东西→收课"会把游戏在第 2 手就掐掉，3 关永远打不满 → 不可赢（2026-10-22 真机抓到）。
+  //   ② 轮数保底 4：开场问 1 轮 + 3 次回话判 3 关，缺一轮游戏就残缺。
+  const gameMode = !!game;
+  if (gameMode) maxRounds = Math.max(maxRounds, 4);
   const w = world || new World();
   const teacher = { id: w.addAgent({ kind: 'agent', name: '你（教师）', profession: 'teacher' }), name: '你（教师）' };
 
@@ -731,6 +740,17 @@ function createSession(lesson, { maxRounds = 4, world } = {}) {
   const concepts = extractConcepts(lessonText, lesson.concepts);   // 定义1（须先于学生创建：前概念要挂到概念上）
   const lessonThin = assessLessonConcreteness(lessonText).thin;     // 薄教案（口号式空话）→ 走"落地挑战"分支
   const difficulties = concepts.map(estimateDifficulty);
+
+  // 合规要点（2026-10-22 落）：课题涉及受监管活动（食品经营/办班/用工/特种作业/开店登记等）时，
+  //   把「该办的合规手续」注册为一个**合成要点**，走现有要点轮换/覆盖机制——
+  //   镜子会在轮换中自然问到它（不强制措辞、不替先生下结论），coverage 也如实把它计进分母。
+  //   插在队首：漏讲的手续本来就是最该先举的盲区（probeTarget 按索引轮换，排尾轮不到）。
+  //   已有等义要点（先生自己讲了证照手续）则不重复加。
+  const regHint = compliance.regulatedHint(lessonText);
+  if (regHint && !concepts.some((c) => /(许可|备案|登记|证照|手续|合规|税务)/.test(c))) {
+    concepts.unshift('该办的合规手续');
+    difficulties.unshift(estimateDifficulty('该办的合规手续'));
+  }
 
   // P0-1 确定性薄弱点定位：对整段讲解做一次性检测（人类文本里的弱信号），作为探针调度的目标库。
   // 每轮老师回话后，也会把回话文本补检进池子（人类回答里同样可能跳步 / 甩术语）。
@@ -792,7 +812,9 @@ function createSession(lesson, { maxRounds = 4, world } = {}) {
     //   第 1 拍抛探测把人拉进来，中间隔几拍给一次"只照不问"，收尾前留一次闭嘴。
     //   拍子只由总轮数决定，**不观测任何人表现**——一旦按表现加码，课堂立刻变考场。
     const beat = beatFor(round, maxRounds);
-    const asking = beatIsAsking(beat);
+    // 游戏模式：除收束拍外每拍都问（普通课堂的 ECHO/PAUSE 留白拍会让 3 关只拿到 2 个问句，
+    //   第 3 关被迫复用第 2 关的探测类型——游戏的问句循环必须满打满算）。
+    const asking = gameMode ? round < maxRounds : beatIsAsking(beat);
     onLog(`-- 第${round}轮 [${BEAT_TEXT[beat]}] --${teacherReply ? `（老师回答：${teacherReply}）` : ''}`);
     if (!asking) onLog(`  ${beatRationale(beat)}`);
 
@@ -811,8 +833,9 @@ function createSession(lesson, { maxRounds = 4, world } = {}) {
       // 收束拍优先于停时判据：排好的拍子里最后一拍本来就是 CLOSE，
       //   该由它说那句收尾话。否则用户看到的是"已经问到你设定的轮次上限了"——
       //   这是机器在汇报预算，不是一堂课在收尾。
+      //   ⚠️ 游戏模式不享增益停时（见 createSession 的 gameMode）：3 关要打满。
       const closing = beat === BEAT.CLOSE;
-      if (dec.stop || closing) {
+      if ((!gameMode && dec.stop) || closing) {
         if (closing) {
           // 收束拍：由 CLOSE 那句话收尾——"这一课收在这儿"，而不是汇报预算
           const st0 = students[0] || { name: '镜子' };
@@ -964,7 +987,7 @@ function createSession(lesson, { maxRounds = 4, world } = {}) {
       st.myQ = turn.say;          // 本轮抛出的探测（下一轮收到的回答会回填到 probes 记录上）
       st.probeType = turn.type;
       st.probeCi = turn.ci;
-      if (turn.say) probes.push({ round, name: st.name, type: turn.type, ci: turn.ci, say: turn.say, answer: null });
+      if (turn.say) probes.push({ round, name: st.name, type: turn.type, ci: turn.ci, say: turn.say, answer: null, usedLLM: !!turn.usedLLM });
       onEvent({ type: 'ask', round, name: st.name, text: turn.say, probeType: turn.type, usedLLM: turn.usedLLM });
       onLog(`  ${st.name}［${probeLabel(turn.type) || '探测'}］：${turn.say}`);
       st.last = turn.say;
@@ -1885,6 +1908,13 @@ function createSession(lesson, { maxRounds = 4, world } = {}) {
 
 // ---- 自动跑满 maxRounds 轮（CLI 与 2D 网页 /api/teach 用；不需要老师中途回话）----
 async function runClassroom(lesson, { onLog = () => {}, onEvent = () => {}, maxRounds = 4 } = {}) {
+  // 合规闸门（2026-10-22 落）：医疗/心理/学科作业/投资建议/法律意见五类不开场，
+  //   一次 LLM 都不调，直接返回 blocked 结果（fail-closed）。
+  const gate = compliance.screenLesson(lesson);
+  if (!gate.ok) {
+    onLog('[合规] 课题未开课：' + gate.label + '——' + gate.message);
+    return { blocked: true, category: gate.category, label: gate.label, message: gate.message, done: true };
+  }
   const s = createSession(lesson, { maxRounds });
   await s.start(onEvent, onLog);
   while (!s.done && s.round < maxRounds) await s.reply('', onEvent, onLog);

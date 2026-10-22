@@ -216,12 +216,25 @@ const server = http.createServer((req, res) => {
     });
     req.on('end', async () => {
       const sc = getStrangerId(req, res, isHttps(req)); // R-A1：取/设匿名身份（须在 writeHead 前；跨域 HTTPS 时 SameSite=None;Secure）
-      let lesson, resumeWorld = null;
+      let lesson, resumeWorld = null, game = false;
       try {
         const j = JSON.parse(body || '{}');
         lesson = parseLesson(typeof j.lesson === 'string' ? j.lesson : '');
         if (j.resumeWorld) resumeWorld = String(j.resumeWorld);
+        game = !!j.game; // 游戏模式（挑战模式）：停用增益停时、问句循环满打满算（仅前端开课时带此标志）
       } catch { lesson = parseLesson(''); }
+      // 合规闸门（2026-10-22 落）：医疗/心理/学科作业/投资建议/法律意见五类课题不开场。
+      //   在建会话之前拦下：SSE 发一个 blocked 事件即收，零 LLM 调用、零会话内存。
+      const _gate = require('./compliance.js').screenLesson(lesson);
+      if (!_gate.ok) {
+        if (sc.tracked) recordVisit(sc.id, lesson.title, 'blocked'); // 拦截也记一行（只记事实，不记内容）
+        const headers = { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', Connection: 'keep-alive', ...secHeaders() };
+        if (sc.header) headers['Set-Cookie'] = sc.header;
+        res.writeHead(200, headers);
+        res.write('data: ' + JSON.stringify({ type: 'blocked', category: _gate.category, message: _gate.message }) + '\n\n');
+        res.end();
+        return;
+      }
       if (sc.tracked) recordVisit(sc.id, lesson.title, 'start'); // R1 数据层：开课即记一行（DNT 用户不追踪）
       gcSessions();
       const id = newSessionId();
@@ -230,7 +243,9 @@ const server = http.createServer((req, res) => {
         try { world = World.load(path.join(__dirname, 'sessions', resumeWorld.replace(/[\/\\]/g, '_'))); }
         catch (e) { world = null; }
       }
-      const sess = createSession(lesson, world ? { world } : undefined);
+      // 游戏模式（挑战模式）：createSession 的 game 选项会停用增益停时并让问句循环满打满算，
+      //   否则普通课堂的"没新东西就收课"会把 3 关掐在第 2 手（2026-10-22 真机抓到：不可赢）。
+      const sess = createSession(lesson, { ...(world ? { world } : {}), game });
       SESSIONS.set(id, { sess, touchedAt: Date.now() });
       const headers = {
         'Content-Type': 'text/event-stream; charset=utf-8',
