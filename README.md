@@ -8,6 +8,8 @@
 > **一间虚拟课室：人类给 AI 上课，AI 当一面镜子。**
 > 人讲 → AI 多角追问 → 人答 → **人自判** → 带走你的思考、盲区与总结。
 
+**English web version (no install, BYO-key):** <https://hongchenlingjing.com/lingjing-en/> — three personal uses: self-learner comprehension checks, a private knowledge library, your own experience made queryable. No signup; your API key stays in your browser and is never sent to any server ([BYO-key app](https://hongchenlingjing.com/lingjing-en/llm-byo.html)). Works with free models (OpenRouter free tier).
+
 **角色契约**：人类是体验者（也是传授者），AI 是激发者；**AI 不学习、不评分、不判定，判定权永远归人。**
 这不是产品态度，是**架构不变量**——世界模型 `World = ⟨S, R, M, T⟩` 里根本不存在「学生 → 分数」这条边。
 
@@ -28,22 +30,21 @@ cd lingjing
 node server.js          # → http://localhost:8080
 ```
 
-浏览器打开 <http://localhost:8080> —— 就是那间民国课室（真实教室照片做底 + 学生坐在课桌后面）。
-> 2026-10-19：3D 课室已按要求彻底删除，根路径是**唯一**课室入口。
+浏览器打开 <http://localhost:8080>（2D 课室）或 <http://localhost:8080/classroom3d.html>（3D 课室，Three.js 已本地化，离线可用）。
 再点 **`/`** 上的输入框，讲一段你熟悉的东西——课就开始。
 
 > **不配任何密钥也能跑**：走确定性兜底语料，流程完整、体验降级、**全程零外发**。
 
-**② 装到手机上（APP 形态）**
-
-站点已做 PWA：**安卓 Chrome** 菜单「安装应用」、**iPhone** 分享「添加到主屏幕」即可。
-装完是独立窗口（无地址栏、可离线进教室），不需要任何应用商店资质。图标与壳见 `public/manifest.json`、`public/sw.js`；
-商店上架的资质、材料与时间表见 [`docs/上架清单.md`](docs/上架清单.md)。
-
-**② 想让 AI 学生说人话（可选）**
+**② 想让 AI 学生说人话（可选，须自带 key）**
 
 ```bash
-# 默认 OpenRouter（境外）
+# 默认硅基流动（国内，数据不出境）；须自带 key
+LINGJING_LLM_PROVIDER=siliconflow LINGJING_SILICONFLOW_KEY=xxx node server.js
+
+# 或换其他境内提供商
+LINGJING_LLM_PROVIDER=zhipu LINGJING_ZHIPU_KEY=xxx node server.js
+
+# 仅当你明确要用境外 OpenRouter 时才指定（课堂文本将出境，须自担合规）
 LINGJING_LLM_PROVIDER=openrouter LINGJING_OR_KEY=sk-or-v1-xxx node server.js
 
 # 或换境内提供商（数据不出境）
@@ -82,6 +83,32 @@ node tools/test_p0_wiring.mjs       # 盲区环端到端接线
 
 ---
 
+## 灵境 MCP · 给 AI Agent 的课室
+
+灵境除了本机网页课室，现已打包成 **MCP stdio server**（`lingjing-classroom-mcp`）——让任何支持 MCP 的 AI Agent / 编排器直接调用这间"课室"：人（或 Agent）讲授，灵境当学生追问，返回盲区与总结。
+
+**特性**：确定性引擎，**无需 LLM、无需联网、可离线复现**；fail-closed（无效会话直接报错）。与网页课室共享同一套"七类认知盲区"判定逻辑，但**不经过 LLM 嗓音层**，纯本地可复现。
+
+**一键接入（agents `npx` 即用）**
+
+```bash
+npx lingjing-classroom-mcp
+```
+
+单网关工具 `lingjing`：`action` ∈ `start_session`（开课）→ `teach`（讲授 + 苏格拉底追问）→ `reflect`（七维盲区 + 总结 + 卡片）→ `close_session`（收尾并清理）。完整用法见 [`mcp/README.md`](mcp/README.md)。
+
+**发现 / 分发**
+
+| 渠道 | 状态 |
+|---|---|
+| 官方 MCP Registry | `io.github.genesis-plan/lingjing` v1.0.2（active · isLatest） |
+| npm | [`lingjing-classroom-mcp`](https://www.npmjs.com/package/lingjing-classroom-mcp) @1.0.2 |
+| Glama / HiMCP / LobeHub | 待自动收录（本仓已含 `server.json`，目录爬到即显） |
+
+> 包源码在 [`mcp/`](mcp/)；Registry 条目与 npm 包版本一致。许可同本仓 UNLICENSED（商用须书面授权）。
+
+---
+
 ## 文档
 
 | 文档 | 内容 |
@@ -112,6 +139,8 @@ retention.js         匿名留存埋点（只给离线脚本读，绝不进用�
 public/              课室前端（2D/3D）、双稿制反思、课后总结、跨课知识库、课前生产性失败
 tools/               23 个自动化测试 + 辅助脚本
 docs/                主题文档（本表）
+mcp/                 灵境 MCP stdio 包源码（给 AI Agent 的课室，见上）
+server.json          官方 MCP Registry 清单（目录/Glama/HiMCP 自动发现用）
 ```
 
 ---

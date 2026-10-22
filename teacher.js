@@ -42,13 +42,61 @@ const {
 } = require('./teaching.js');
 const {
   buildQuestionSpec, renderWpHint, inferResponseMode,
+  estimateGain, shouldContinue, adjustedEig,
 } = require('./questioning.js');   // TCMQ 确定性提问引擎（提问方法论解耦为独立模块）
+const {
+  BEAT, BEAT_TEXT, beatFor, beatIsAsking, beatRationale,
+  reflectLine, closeLine, varyPhrase,
+} = require('./experience.js');    // 体验节奏引擎（人获得体验，不是被机器人盘问）
+// 几何算子层（Γ 信息散度 / Φ 断链 / β 概念同调 / ⊕ 轨迹幺半群，均为纯函数、不评分）
+const geom = require('./geometry.js');
+// 巩固分析层：Λ 概念格（形式概念分析）+ Σ 覆盖骨架（Nerve 1-骨架）
+//   Λ 与 Σ 是 docs/09 §八里唯二还标"路线"的算子；2026-09-25 落码，与 Γ/⊕/Φ/β 并列进纪要。
+const lat = require('./lattice.js');
+const cvg = require('./convergence.js'); // 不动点分析：Banach 压缩映射定理应用到反射序列（2026-09-25 落）
+const alm = require('./analogy.js');   // 类比结构分析（映射思想的元应用：照见学生自己搭的映射，2026-09-25 落）
+const conj = require('./conjugacy.js'); // 拓扑共轭应用：学生概念轨迹 vs 教材脉络（2026-09-25 落）
+const fn = require('./functor.js');     // 函子自然性自检：镜面在没改口时是否前后一致（2026-09-25 落）
+const bis = require('./bisim.js');      // 互模拟商：弱信号序列坍缩成根误类（2026-09-25 落）
+const ref = require('./referent.js');    // 同指识别：N 个表达坍缩成 1 个被识别的东西（复合映射纤维/商，2026-09-25 落）
+const comp = require('./composite.js');  // 多层复合映射：N 轮合成一步 g=f_N∘…∘f_1（2026-09-25 落）
+const mbridge = require('./mapbridge.js'); // 大模型↔零权重模型桥：NL讲授→大模型抽映射→mapmodel诊断（2026-09-25 落）
+const yon = require('./yoneda.js');   // 米田引理：关系剖面=概念身份；照出"两个名字其实是同一个东西"（2026-09-25 落）
+const tfn = require('./teachingfn.js'); // 讲授作为函数：可逆性/跨时段/有界性/三种表示（复用 function.js 的 invertibility + funext，2026-09-26 落）
+const cc = require('./cognitive-convergence.js'); // 认知收敛判据：保号性+去心邻域+Heine 合成（2026-09-28 落）
+const rd = require('./report-diagram.js'); // 《我的收获》图表化：认知收敛/保号性/映射网/伽罗瓦盲区（2026-09-28 落）
+const sc = require('./share-card.js');     // 分享卡：把一次对话变成一件**可以带走**的东西（2026-09-29 落，见下注释）
+const tsk = require('./tarski.js');   // Knaster–Tarski：不动点的定理保证 + 有限格上的迭代上界（2026-09-25 落）
+const gal = require('./galois.js');   // 伽罗瓦连接：镜子本体，盲区=所说≠闭包（2026-09-27 落）
+const coal = require('./coalgebra.js'); // 余代数/互模拟：无限讲授=余归纳流；条条大道通罗马=gfp（2026-09-27 落）
+const fnc = require('./function.js');      // 函数思想算子（fn 已被 functor.js 占用）
 const reflection = require('./public/reflection.js');   // 双稿制确定性反思引擎（总结方法论解耦为独立模块）
 
 const llm = require('./llm.js');   // LLM 传输层已抽离为独立连接器（见 llm.js）
 const { KEY, MODEL, MODEL_CHAIN, oneCall, orChat, sfChat, llmStatus, llmUsable, markDead, LLM_BUDGET_MS } = llm;
 const { buildWeakGraph } = require('./graph.js');   // G 图论盲区网（路线）
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// —— 追问停时（最优停时判据，见 docs/09-数学框架.md §9.7.2）——
+//   τ* = argmax E[I_n − c·n]：这一轮问出了新东西，减去打断你说的成本，谁大接着问。
+//   继续追问 ⟺ E[ΔI_{n+1} | F_n] > c。c 是"你愿意被追问多密"的价格，**由人定，引擎不代定**——
+//   所以它是显式常量、可由环境变量覆盖，并随 start 事件报给前端，不在任何地方被模型推断。
+//   ⚠️ gain 是 estimateGain 的**代理度量**（新词占比），不是真实互信息：真实信息增益需要"人的真值"，
+//      而 A2 禁止引擎表示掌握概率。停时结论随 c 单调翻转，c 由人设才使这条判据有意义。
+const QUESTION_COST = Number(process.env.LINGJING_QUESTION_COST) > 0
+  ? Number(process.env.LINGJING_QUESTION_COST)
+  : 0.35;
+// 停止原因的人话（只描述机器可观测的事实，不下"你没进步"这类判定）
+function stopReasonHuman(reason, gain) {
+  if (reason === 'budget-exhausted') return '已经问到你设定的轮次上限了';
+  if (reason === 'gain-below-cost') return `这轮你答的和上一轮差不多（新信息 ${(Number(gain) || 0).toFixed(2)}），问下去多半还是重复`;
+  return '这轮没有值得再问的新东西';
+}
+// 停止原因的机器可读标签（前端/日志用；与 questioning.js shouldContinue 的 reason 同源）
+const STOP_REASON_LABEL = {
+  'gain-below-cost': 'new-info-not-worth-the-cost',
+  'budget-exhausted': 'round-budget-reached',
+};
 
 // （LLM 传输层已抽离至独立模块 llm.js：模型降级链 / 额度熔断 / 端点覆盖 / oneCall / orChat。
 //   本文件只通过上方 `const llm = require('./llm.js')` 取用，密钥仅读环境变量。）
@@ -130,13 +178,25 @@ const PROBE_ROLES = {
   distinct:  (c) => `针对「${c}」，问先生：它和另一个说法到底差在哪？你总把这两个搞混。`,
   mechanism: (c) => `针对「${c}」，问先生：为什么会这样？中间到底发生了什么？`,
   apply:     (c) => `针对「${c}」，问先生：要是把条件换成别的，结果还会是这样吗？`,
-  // 薄教案专用：把先生原话**原样举起来**逼落地，而不是装作有概念可探。
-  // ⚠️ 不写死"思维"——薄教案判定（assessLessonConcreteness）与主题无关，
-  //    任何"只有观点没例子"的讲解都会走这条分支，文案必须对原话 ${c} 保持中立。
-  land:     (c) => `把你听到的先生那句话「${c}」**原样举起来**，质疑它太虚：问"这到底什么意思""里面的词到底指什么""能不能拿一件具体的事说明白""它跟别的说法差在哪"。逼先生把口号落地成能懂的东西。`,
+  // 薄教案专用：把先生原话**原样举起来**逼落地，而不是装作有概念可探
+  land:     (c) => `把你听到的先生那句话「${c}」**原样举起来**，质疑它太虚：问"这到底什么意思""它到底指什么""能不能拿一件具体的事说明白""它跟别的说法差在哪"。逼先生把口号落地成能懂的东西。`,
+  // 保号性（sign preservation）：你给的方向/符号判断，在邻近情形里还保号吗？逼"翻号反例"
+  sign:     (c) => `针对「${c}」，问先生：你这句话是朝一个方向的（对/错、必然/偶然、强/弱），那在稍微不一样的情形里，这个方向还成立吗？能不能举一个让方向翻过来的反例？`,
+  // 阶比较（order comparison）：你做的"谁比谁高/低阶、等价、可忽略"判断，锚定极限过程了吗？逼"换趋近方向会不会反过来 / 等价是不是就等于它"
+  order:    (c) => `针对「${c}」，问先生：你说它比另一个高阶（或可以忽略另一个），这是在朝哪个方向趋近于什么的时候才成立的？换个趋近方向，这个大小关系会反过来吗？你说它们"等价"，是不是就等于它（等价是极限比值为1，不是真的相等）？`,
+  // 极限运算法则前提（law premise）：你做极限运算时，先确认法则前提了吗？逼"未定式识别/缺前提仍套公式"
+  law:     (c) => `针对「${c}」，问先生：你这处代入/拆/套四则求极限，各子极限是不是都存在且为有限实数？分母极限是不是 ≠0（商的法则）？内极限是不是在外函数连续点（复合法则）？有没有踩到未定式（0/0、∞/∞、∞−∞…）却直接套了四则？`,
+  // 夹逼准则（squeeze / 极限存在准则Ⅰ）：三条件缺一不可——双边、两边同极限、去心邻域内处处成立
+  squeeze: (c) => `针对「${c}」，问先生：你说它落在某个范围里——上下两边都给到了吗？这两个界是不是趋近到**同一个**值（两边落到不同值就夹不住）？这个范围又是在多近的地方一直成立的？`,
+  // 柯西极限存在准则（Cauchy / 极限存在准则Ⅱ）：唯一不预设终点的判据——不看目标，只看内部差
+  cauchy:  (c) => `针对「${c}」，问先生：抛开"该怎么讲才对"不说——你这一轮的讲法，和上一轮相比差在哪？差的那部分是不是比上一次更小了，还是换了方向在原地打转？`,
+  // 归纳鸿沟（黎曼已证事实的教学面）：例子支撑的是信心，不是结构——万亿零点逐个验证仍是猜想
+  gap:     (c) => `针对「${c}」，问先生：你验过的例子都对——可从"例子都对"跳到"所以它成立"，中间那一步是靠什么保证的？这一步给出过证明吗，还是只是例子撑着的信心？`,
+  // 延拓唯一（解析延拓恒等定理，已证）：推广若成立，新旧域的判据必须是同一个
+  extend:  (c) => `针对「${c}」，问先生：你说的"广义的X／推广"——搬到新地盘之后，沿用的是哪条判据？这条判据和原来的那条是同一个吗，还是悄悄换了一条？`,
 };
 // 轮次顺序：先把最"扎人"的三类放前面（反例／边界／正例），再补区分／机制／应用
-const PROBE_ORDER = ['counter', 'bound', 'example', 'distinct', 'mechanism', 'apply'];
+const PROBE_ORDER = ['counter', 'bound', 'example', 'distinct', 'mechanism', 'apply', 'sign', 'order', 'law', 'squeeze', 'cauchy', 'gap', 'extend'];
 // 人类回话之后，任务加一层"先接话、再探测"（让课堂是对话，不是各自朗诵）
 const FOLLOW_PREFIX = ['先回应先生刚才那句话，再', '听完先生这句，', '先生这么一说，你'];
 // 本轮该学生盯哪个要点：串开索引，保证一轮之内 K 个学生不撞车、且覆盖全篇。
@@ -146,10 +206,49 @@ function probeTarget(concepts, k, round) {
   const M = Math.max(1, concepts.length);
   return concepts[(((k + round - 1) % M) + M) % M] || concepts[0] || '先生讲的内容';
 }
-// 本轮该学生抛哪一类探测：错开，保证一场课六类都会出现
-function probeKind(k, round) {
+// 本轮该学生抛哪一类探测：**信息调度**，取代旧的"按轮次轮转"。
+//
+// 旧实现（PROBE_ORDER 轮转）的毛病：第几轮抛哪一类写死在数组里，问什么跟"这一问值不值"无关——
+//   上一轮刚问过反例、这一轮照样轮到反例，也可能该问澄清时它还在推进反例。
+// 新实现：每轮在六类里挑**期望信息增益 EIG 最高**的一枚（=H_b(ε+(1−2ε)p_t)−H_b(ε)，见 questioning.js），
+//   并对三种情况打折：这个类上一轮问过（别连着打同一个方向）、老师这轮答得流畅（这个方向他已讲透）、
+//   老师这轮卡住（这枚问太深）。平手时按 PROBE_ORDER 原顺序落定 → 仍可复现。
+//   ⚠️ 不评分：EIG 只说"这枚问句自身有多可能产生信息"，不表示人答得好不好（A2）。
+//
+// ⚠️ 但纯贪心会退化，而且这是**数学上的必然不是意外**：EIG 在 p_t≈0.5 取最大，
+//    故 p_t∈[0.4,0.55] 的几类（counter/bound/hypothesis）基础 EIG 全挤在 0.376~0.390 的窄带里；
+//    纯贪心每轮挑同一个，选完打折、下轮换个同类又打平，实测序列就是在两个最高者之间来回摆
+//      （bound → apply → bound → apply → …），澄清/举例/机制这几层一次都轮不到。
+//    而本产品的探测本来就是分层认知操作（澄清→举例→因果→假设→反例→元认知），
+//    只问"边界/应用"等于把最值钱的分层能力弄丢了。所以加一层**覆盖优先**约束：
+//    ① 前 coverRounds 轮，先把本场还没照到的类放进候选池（保证全部 13 类都被照一次；
+//       2026-09-29 修：名单从 6 类长到 13 类后，coverRounds=6 的旧默认让末位类型永远轮不到，
+//       且会话层曾只传最近 4 枚当 recentTypes——"本场没照到"退化成"最近没照到"。两处都改回设计意图）。
+//    ② 候选池内部再按 EIG 挑最高的。分层覆盖是骨架，EIG 只做池内优选。
+//
+// ⚠️ 适用边界（别把 EIG 当万能钥匙）：EIG 最大化的是"这枚问句能消除多少不确定性"，
+//    而本产品的增量价值是**照出盲区**——两者并不完全重合。典型反例是 `distinct`（这两个说法差在哪）：
+//    它基础 EIG 最低（p_t=0.9，人必然答），可恰恰是"人以为自己懂了、其实混淆了两个概念"的**高发区**。
+//    纯 EIG 会几乎永不优先问它。所以分层覆盖约束必须保留：EIG 只决定池内顺序，不决定要不要照到。
+//    一句话：EIG 管"问哪一枚更值"，不管"哪些层面必须被照到"。
+function probeKind(k, round, { responseMode = null, recentTypes = [], coverRounds = PROBE_ORDER.length } = {}) {
   const n = PROBE_ORDER.length;
-  return PROBE_ORDER[(((k + round - 1) % n) + n) % n];
+  const seen = new Set(recentTypes.filter(Boolean));
+  const unseen = PROBE_ORDER.filter((t) => !seen.has(t));
+  const pool = (round <= coverRounds && unseen.length) ? unseen : PROBE_ORDER;
+
+  const streakOf = (t) => {
+    let s = 0;
+    for (let i = recentTypes.length - 1; i >= 0 && recentTypes[i] === t; i--) s++;
+    return s;
+  };
+  let best = null, bestEig = -Infinity;
+  for (const t of pool) {
+    const e = adjustedEig({ probeType: t, responseMode, repeatStreak: streakOf(t) });
+    if (e > bestEig) { bestEig = e; best = t; }
+  }
+  // 全被折扣压到同值（理论上不会，保险起见）→ 退回轮转，保证课堂一定cover到不同类型
+  return best || PROBE_ORDER[(((k + round - 1) % n) + n) % n];
 }
 
 // 信息论覆盖（概念空间）：探测对要点的覆盖 + 剩余盲区熵；覆盖 ≠ 掌握，只报事实
@@ -211,15 +310,59 @@ const PROBE_FRAME = {
     (c) => `换成另外一种情况，「${c}」还算数吗？`,
     (c) => `我拿别的例子套「${c}」，会不会就不灵了？`,
   ],
-  // 薄教案专用：6 个角度错开，避免多生×多轮重复同一句。全部"举原话+逼落地"。
-  // ⚠️ 同上：不写死"思维/数学"——这里对的是先生这句原话，不是某个固定课题。
+  // 薄教案专用：6 个角度错开，避免多轮重复同一句。全部"举原话+逼落地"，领域无关（不硬编码数学词）。
   land: [
-    (c) => `先生，你说「${c}」——可我听不懂，这到底是什么意思？`,
+    (c) => `先生，你说「${c}」——可我听不懂，这到底指什么？`,
     (c) => `「${c}」听着像对的，可你能拿一件**具体的事**说说吗？别只说口号`,
-    (c) => `我有点懵：「${c}」——它跟我天天接触的事儿到底啥关系？`,
+    (c) => `我有点懵：「${c}」——它到底是怎么一回事，能讲讲它怎么发生的吗？`,
     (c) => `「${c}」这话太虚了，你能不能讲讲它**到底是怎么一回事**？`,
     (c) => `先生，我记住了「${c}」这句话，可不知道拿它干嘛、怎么用，能举个例子不？`,
-    (c) => `「${c}」——那反过来，不按这个说法走的有没有？你这话有没有漏的？`,
+    (c) => `「${c}」——那反过来，这话有没有漏的、有没有不成立的时候？`,
+  ],
+  // 保号性（sign preservation）：局部保号性 lim f=A>0 ⇒ 去心邻域内 f>A/2 的产品翻译。
+  //   你讲的"方向/符号判断"（X 是对的/必然导致 Y/优于别的东西），在邻近情形（稍微变体的例子）里
+  //   还保持这个符号吗？能不能举一个让方向整个翻过来的反例？——镜子照"伪定性断言"的专用维度。
+  sign: [
+    (c) => `「${c}」——你这句是朝一个方向的（比如"它是对的／必然的／比别的强"）。那在稍微不一样的情况里，这个方向还成立吗？`,
+    (c) => `要是有一个情形，让「${c}」整句话的方向反过来（本来"对"的变成"不对"的），你举得出来吗？`,
+    (c) => `「${c}」听起来是个确定的方向。可不可能换个相近的例子，它就翻号了？`,
+  ],
+  // 阶比较（order comparison）：你做的"谁比谁高/低阶、等价、可忽略"判断，锚定极限过程了吗？
+  //   无穷小/无穷大的阶 O/o/∼ 是偏序、且必须相对于极限过程才有意义；"等价"f∼g=lim f/g=1 但 f≠g。
+  order: [
+    (c) => `「${c}」——你说它比另一个高阶（或可以忽略另一个）。那这是在朝哪个点、哪种趋近下才成立的？换一个趋近方向，这个大小关系会不会反过来？`,
+    (c) => `「${c}」里你用到了"等价"。可"等价"是极限比值等于 1，不是真的相等——你能不能举一个它俩不相等、但极限比值是 1 的例子？`,
+    (c) => `「${c}」说 X 比 Y 小得多。可"小得多"是相对的：在朝哪个方向趋近于什么的时候才小得多？趋近别的点时会不会反过来？`,
+  ],
+  // 极限运算法则前提（law premise）：你做极限运算时，先确认法则前提了吗？逼"未定式识别/缺前提仍套公式"
+  law: [
+    (c) => `「${c}」——你这处代入/拆/套四则求极限。可各子极限是不是都存在、而且都是有限实数？要是某一处极限是 ∞，∞ 不是个数，lim(f−g) 不能写成 ∞−∞。`,
+    (c) => `「${c}」里你用了商的法则。那分母极限是不是真的不等于 0？要是分母也趋 0，那就成了 0/0，得换办法（约分/等价无穷小/洛必达），不能直接除。`,
+    (c) => `「${c}」看着像能直接套公式。可它会不会是未定式（0/0、∞/∞、∞−∞、0·∞、1^∞…）？未定式必须单独处理，不能直接套四则——你能不能先认出它是哪种？`,
+  ],
+  // 夹逼准则（squeeze / 极限存在准则Ⅰ）：三条件缺一不可
+  squeeze: [
+    (c) => `「${c}」——你给了它一个上界（或下界）。可另一边呢？只有一边那是"有界"，不是"夹逼"：−M ≤ f ≤ M 的两边收敛到 −M 和 M，不是同一个值，夹不住。`,
+    (c) => `「${c}」你把两边都说了。那这两个界是不是趋近到**同一个**值？只要两边落到不同地方，中间那个就定不下来——这正是夹逼比"有界"多出来的那一份。`,
+    (c) => `「${c}」里你给的范围，是在多近的地方一直成立的？要是只在个别点上成立、换个点就不成立了，那这个范围不算数——去心邻域得处处成立。`,
+  ],
+  // 柯西极限存在准则（Cauchy / 极限存在准则Ⅱ）：唯一不预设终点的判据
+  cauchy: [
+    (c) => `「${c}」——抛开"该怎么讲才对"不说：你这一轮的讲法，和上一轮相比差在哪？差的那部分是不是比上一次更小了？`,
+    (c) => `「${c}」如果我让你把它再讲一遍，你会讲成什么样？要是两遍之间越差越小，那它在收拢；要是越差越大或来回摆，那它还散步着。`,
+    (c) => `「${c}」不用管"正确答案是什么"——只看你自己：前后两遍的说法，距离在缩小吗？这就是柯西那两条里不管极限是哪、只看两点之差的那一条。`,
+  ],
+  // 归纳鸿沟（黎曼已证事实的教学面）：例子支撑的是信心，不是结构
+  gap: [
+    (c) => `「${c}」——你验过的例子都对。可从"例子都对"到"所以它成立"，中间那一步是靠什么保证的？`,
+    (c) => `「${c}」要是明天遇到一个没验过的情况，你凭什么说它也成立？这一步给过证明吗，还是只是例子撑着的信心？`,
+    (c) => `「${c}」例子再多也数不完全体——万一第一个反例就藏在没验过的地方呢？到那时前面所有的"都对"还作数吗？`,
+  ],
+  // 延拓唯一（解析延拓恒等定理，已证）：推广若成立，新旧域的判据必须是同一个
+  extend: [
+    (c) => `「${c}」——你说它推广到更一般的情形也成立。那新地盘上沿用的是哪条判据？还是原来那条吗？`,
+    (c) => `「${c}」的"广义"版本——它凭什么还算同一个东西？判据没换的话是哪条，换的话那还叫推广吗？`,
+    (c) => `「${c}」搬到新地盘之后，原来的条件要是有一条不满足了——那它是推广，还是其实换了个别的概念？`,
   ],
 };
 // 薄教案（口号式空话）专用提示：镜子把先生原话**原样举起来**逼落地。
@@ -229,9 +372,9 @@ function LAND_HINT(claim, round) {
   // 按轮次换侧重，避免 4 轮都问同一句（CLI 无教师回话时尤其需要）
   const angle = [
     '先问"这话到底什么意思"',
-    '逼他拿一件具体的事（比如买菜找零、解应用题）说明白',
-    '问它跟我天天接触的事儿到底啥关系，凭什么归到这一类',
-    '问反过来：不算思维的数学有没有？这话有没有漏的',
+    '逼他拿一件具体的事（比如生活里的一件小事）说明白',
+    '问它到底怎么发生的、跟别的说法差在哪',
+    '问反过来：这话有没有漏的、有没有不成立的时候',
   ][((round || 1) - 1) % 4];
   return [
     `🔎 先生这句是口号式的空话，没有具体例子、也没讲机制。`,
@@ -239,7 +382,7 @@ function LAND_HINT(claim, round) {
     `🔎 本轮侧重（别照抄这句、别背提示词，用自己的话、换角度问）：${angle}。`,
     `🔎 姿态：你是来听课的学生，不是考官——只请先生把这句话讲透，不评判、不赞美。`,
     `🔎 陌生学徒：零背景，别替先生脑补前提；你越"不懂他的世界"，他越会把默认前提讲出来。`,
-    `🔎 解释不辩护：只请他讲"什么意思、怎么发生"，绝不为"数学是不是思维"这个立场辩护。`,
+    `🔎 解释不辩护：只请他讲"什么意思、怎么发生"，绝不为任何立场辩护。`,
     `🔎 别和同学、也别和你自己上一轮说一样的话——每轮换个问法。`,
   ].join('\n');
 }
@@ -250,10 +393,28 @@ const VOICE_OPEN = {
   '小丽': (s) => '那个……' + s,
   '小华': (s) => '这个我懂！不过——' + s,
 };
+// 拼接清洁：接话开头以"那/嗯/哦"收尾、问句本体又自带一个"那" → "那那要是…"，读起来像卡顿。
+// 例：REACT_OPEN 小明「明白了明白了，那」+ PROBE_FRAME.counter[0]「那要是把…」
+//   → 旧行为是硬拼成"明白了明白了，那那要是把…"（旧代码就有的 bug，不是本轮引入）。
+// 只削掉**重复的那一个字**，其余照原样并排——不重写、不改写问句本意。
+const STAMMER_CHARS = '那哦嗯行对好';
+function joinNaturally(a, b) {
+  const x = String(a || ''), y = String(b || '');
+  if (!x || !y) return x || y;
+  if (STAMMER_CHARS.includes(x.slice(-1)) && STAMMER_CHARS.includes(y.slice(0, 1))) {
+    return x + y.slice(1);
+  }
+  return x + y;
+}
+
 function fallbackSay(st, concept, kind, round, used = [], opts = {}) {
   const c = quotable(concept, 18);
   const pool = PROBE_FRAME[kind] || PROBE_FRAME.bound;
-  const build = (i) => (VOICE_OPEN[st.name] || ((s) => s))(pool[i % pool.length](c));
+  // 去模板化（体验层 experience.js）：**只作用在模板句本体上**，不作用在拼接结果上——
+  //   若加在最终结果前面，"接话开头"+"换问法前缀"会叠成"我打个比方问——明白了明白了，那…"。
+  //   作用于本体后，外层前缀照常包在外面，读起来是"明白了明白了，那我换个问法——…"。
+  const seed = round * 7 + (st.i || 0);
+  const build = (i) => (VOICE_OPEN[st.name] || ((s) => s))(varyPhrase(pool[i % pool.length](c), seed));
   // 先按轮次挑，撞了已说过的话就顺延换骨架（换不出新的就接受重复）
   let line = '';
   for (let i = 0; i < pool.length + 2; i++) {
@@ -265,7 +426,7 @@ function fallbackSay(st, concept, kind, round, used = [], opts = {}) {
   if (opts.teacherReply) {
     const opens = REACT_OPEN[st.name] || ['嗯，那'];
     const open = opens[(round + (st.i || 0)) % opens.length];
-    const merged = open + line;
+    const merged = joinNaturally(open, line);   // 旧行为"明白了明白了，那"+"那要是把…"="…那那要是…"
     if (!used.includes(merged)) line = merged;
   }
   return line;
@@ -426,11 +587,56 @@ async function mirrorAsk(st, ctx) {
 // 依据认知研究：学习只在学生到达 impasse（卡住）之后发生，学生不制造卡点，讲得再好也没用。
 async function studentTurn(st, ctx) {
   const { kind, target, round, concepts, teacherReply, i } = ctx;
-  const say = await mirrorAsk(st, ctx);
+  const raw = await mirrorAsk(st, ctx);
   // 分配 'land'（薄教案）时强制保留，不让本地正则把"落地挑战"误判成普通六类之一
   const kind2 = kind === 'land' ? 'land' : kind;
-  const finalSay = say || fallbackSay(st, target, kind2, round, st.memory.map((m) => m.text), { teacherReply, i });
-  return { say: finalSay, type: kind2, usedLLM: !!say, ci: ctx.targetIdx };   // ci = 盯住的是第几个要点
+  //   LLM 说出口的不再叠加换说法（它本来就自然），只有兜底语料需要去模板化——
+  //   模板感正是兜底语料的问题，不是产品的问题。
+  const finalSay = raw || fallbackSay(st, target, kind2, round, st.memory.map((m) => m.text), { teacherReply, i });
+  return { say: finalSay, type: kind2, usedLLM: !!raw, ci: ctx.targetIdx };   // ci = 盯住的是第几个要点
+}
+
+// ===== 镜子的「接住」拍：这一拍不追问，只把先生刚说的话举回去 =====
+//
+// 产品原则（用户 2026-09-25 拍板）：**这个产品让人获得体验，不是让机器人采集信息。**
+//   旧实现每拍必抛一枚探测 —— 人从头到尾被追问，像在给一台评估器交作业。
+//   这里给课堂加入"呼吸"：ECHO / PAUSE / CLOSE 三拍镜子只说一句（多数时候就一句），
+//   然后把话头交回给先生。真正让人感到"被听见"的往往就是这一下，不是第 8 个问题。
+//
+// ⚠️ 不评分（A2）：映照句只做两件事——原样举回他的话 + 一句好奇。
+//    绝不出"讲得好 / 答错了 / 你这里没掌握"这类判定。测试里锁了这条（tools/test_experience.mjs）。
+//
+// ── Γ 织入（2026-09-25）─────────────────────────────────────────────
+// 只在 **PAUSE（留白）拍** 启用，理由是节奏上的：留白拍本来就说"接住你这句"，
+// 不追问；把 Γ 的缺口并到这一拍，内容升级而节奏不变。若加到 ECHO/DEEPEN 拍上，
+// 就成了"每轮都补一刀"，立刻退回盘问。
+//
+// 口径：Γ **不做任何"讲透/没讲透"的判断**（见 geometry.divergence 的自我纠错——
+//   词面重合不等于内容到位）。这里只报一件事：**教案里哪几句话你这句没提到**，
+// 措辞是摆事实，不是评价。
+function gapEcho({ utterance = '', reference = '' }) {
+  const d = geom.divergence({ utterance, reference });
+  if (!d.missingPhrases || !d.missingPhrases.length) return '';
+  const gaps = d.missingPhrases.filter((s) => s && typeof s === 'string').slice(0, 1);
+  if (!gaps.length) return '';
+  return `它那边还摆着一句「${gaps[0]}」，你这句没带到。`;
+}
+
+async function reflectTurn(st, ctx) {
+  const { round, teacherReply, beat, seed, reference = '' } = ctx;
+  const r = (beat === BEAT.PAUSE)
+    ? reflectLine({ utterance: teacherReply, beat: BEAT.PAUSE, seed })   // 留白：连好奇都不给
+    : reflectLine({ utterance: teacherReply, beat: BEAT.ECHO, seed });
+  let say = r.say;
+  if (beat === BEAT.CLOSE) say = closeLine(round + (st.i || 0));
+  // Γ 只走留白拍（见上方说明）
+  if (beat === BEAT.PAUSE && teacherReply) {
+    let g = '';
+    try { g = gapEcho({ utterance: teacherReply, reference }); } catch (e) { g = ''; }
+    if (g) say = (say ? say : '') + g;
+  }
+  if (!say) say = `${st.name}没再追问，只是把先生那句在嘴里过了一遍。`;
+  return { say, type: 'reflect', usedLLM: false, beat: beat || BEAT.ECHO };
 }
 
 // ===== 课堂会话（支持"老师回话 → 学生再反应"的闭环）=====
@@ -457,6 +663,17 @@ function createSession(lesson, { maxRounds = 4, world } = {}) {
   const teacher = { id: w.addAgent({ kind: 'agent', name: '你（教师）', profession: 'teacher' }), name: '你（教师）' };
 
   const lessonTitle = lesson.title;
+  // ⚠️ 容错：CLI 的 "标题::内容" 写法若被直接喂进 createSession，会把标题一起焊进第一个"概念"里，
+  //   于是这个概念（"光合作用::植物用阳光…"）人类永远说不出来，靠它匹配的算子（β/Φ/Σ）就永远空转。
+  //   这里按 parseLesson 的同一套规则拆一次，保证 API 与 CLI 走同一份概念提取。
+  if (typeof lesson.content === 'string' && lesson.content.includes('::') && !Array.isArray(lesson.concepts)) {
+    const i = lesson.content.indexOf('::');
+    const t = String(lesson.title || '').trim();
+    const head = lesson.content.slice(0, i).trim();
+    if (!t || head === t) {
+      lesson = { ...lesson, title: t || head, content: lesson.content.slice(i + 2).trim() };
+    }
+  }
   const lessonText = lesson.content;
   const concepts = extractConcepts(lessonText, lesson.concepts);   // 定义1（须先于学生创建：前概念要挂到概念上）
   const lessonThin = assessLessonConcreteness(lessonText).thin;     // 薄教案（口号式空话）→ 走"落地挑战"分支
@@ -493,6 +710,10 @@ function createSession(lesson, { maxRounds = 4, world } = {}) {
   let round = 0;
   let done = false;
   let _result = null;
+  // 上一轮老师的回答文本（停时判据要拿它当"新信息"的比较基准；不表示掌握概率，只比文本）
+  let lastTeacherReply = '';
+  // 老师是否已给过一次真实回答（第一次回答不参与逐字比较，否则相对"课题"会被误判为没新信息）
+  let answeredOnce = false;
 
   // 第 1 拍：教师讲授（公理3：外部输入）-> lesson 作品持久留世界
   w.addArtifact({ owner: teacher.id, kind: 'artifact', payload: { type: 'lesson', role: 'lesson', title: lessonTitle, content: lessonText } });
@@ -501,6 +722,8 @@ function createSession(lesson, { maxRounds = 4, world } = {}) {
     return {
       type: 'start',
       lessonTitle, lessonText, concepts, difficulties, maxRounds,
+      // 追问成本 c 随 start 报出：它**由人设**（环境变量 LINGJING_QUESTION_COST），引擎不推断、不代定
+      questionCost: QUESTION_COST,
       usedLLM: llmUsable(),
       llm: llmStatus(),
       students: students.map((s) => ({ name: s.name, trait: s.trait, alpha: s.alpha, voice: s.voice, catch: s.catch, mis: s.mis })),
@@ -511,7 +734,58 @@ function createSession(lesson, { maxRounds = 4, world } = {}) {
     round += 1;
     if (teacherReply) memory.push({ round: round - 1, speaker: '老师', text: teacherReply });
     onEvent({ type: 'round_start', round, teacherReply: teacherReply || '' });
-    onLog(`-- 第${round}轮 --${teacherReply ? `（老师回答：${teacherReply}）` : ''}`);
+
+    // —— 体验节奏（experience.js）：一节课是一段有呼吸的对话，不是一条信息流水线 ——
+    //   第 1 拍抛探测把人拉进来，中间隔几拍给一次"只照不问"，收尾前留一次闭嘴。
+    //   拍子只由总轮数决定，**不观测任何人表现**——一旦按表现加码，课堂立刻变考场。
+    const beat = beatFor(round, maxRounds);
+    const asking = beatIsAsking(beat);
+    onLog(`-- 第${round}轮 [${BEAT_TEXT[beat]}] --${teacherReply ? `（老师回答：${teacherReply}）` : ''}`);
+    if (!asking) onLog(`  ${beatRationale(beat)}`);
+
+    // —— 追问停时判据（docs/09 §9.7.2）：先问"这一轮还值不值得追问"，不值就直接收，不再生成探测 ——
+    //   两条前置条件：① 第 1 轮（课堂开场，尚无"回答"这件事）不判定；
+    //                 ② 本轮 teacherReply 为空（例如收尾触发的空回话）也不是一次有效回答，同样不判定。
+    //   ⚠️ 停是**诚实收尾**（finalize），不是判定"你没学会"——引擎不表示掌握概率（A2），只说"没新东西可问了"。
+    const hasAnswer = Boolean(teacherReply && teacherReply.trim());
+    if (round > 1 && hasAnswer) {
+      // 第一次认真回答：相对"你的课题/讲解"作答，先按"有信息"处理（与 estimateGain 的首轮语义一致）；
+      // 第二次起才和上一轮逐字比——重复回答的假增益就是在这里被挡掉的。
+      const gain = answeredOnce ? estimateGain({ utterance: teacherReply, prevUtterance: lastTeacherReply }) : 1;
+      answeredOnce = true;
+      const dec = shouldContinue({ round, gain, cost: QUESTION_COST, maxRounds });
+      lastTeacherReply = teacherReply;
+      // 收束拍优先于停时判据：排好的拍子里最后一拍本来就是 CLOSE，
+      //   该由它说那句收尾话。否则用户看到的是"已经问到你设定的轮次上限了"——
+      //   这是机器在汇报预算，不是一堂课在收尾。
+      const closing = beat === BEAT.CLOSE;
+      if (dec.stop || closing) {
+        if (closing) {
+          // 收束拍：由 CLOSE 那句话收尾——"这一课收在这儿"，而不是汇报预算
+          const st0 = students[0] || { name: '镜子' };
+          const line = closeLine(round);
+          onEvent({
+            type: 'reflect', round, beat: BEAT.CLOSE, beatText: BEAT_TEXT[BEAT.CLOSE],
+            name: st0.name, text: line, asks: false, closes: true,
+          });
+          onLog(`  ${st0.name}［${BEAT_TEXT[BEAT.CLOSE]}］：${line}`);
+        } else {
+          const why = stopReasonHuman(dec.reason, dec.gain);
+          onEvent({
+            type: 'probe_stop', round, reason: dec.reason,
+            reasonLabel: STOP_REASON_LABEL[dec.reason] || dec.reason,
+            why, gain: Number(dec.gain).toFixed(3), cost: QUESTION_COST, humanSays: '追问到此为止',
+          });
+          onLog(`【停时】第${round}轮不再追问：${why}（gain=${Number(dec.gain).toFixed(3)} ≤ c=${QUESTION_COST}）`);
+        }
+        await finalize(onEvent, onLog);   // 走 done 事件收尾：前端按既有 done 流程结束课堂，不会卡在等下一轮
+        return;
+      }
+      onLog(`【停时】继续追问：本轮新信息 gain=${Number(dec.gain).toFixed(3)} > c=${QUESTION_COST}`);
+    } else {
+      // 开场/空回话：基准只在还空着时落到「第 1 拍讲授」——那才是老师真正的开场内容
+      if (!lastTeacherReply) lastTeacherReply = lessonText;
+    }
 
     const peerLines = memory.filter((m) => m.speaker !== '老师').slice(-4).map((m) => `${m.speaker}：${m.text}`);
 
@@ -530,6 +804,19 @@ function createSession(lesson, { maxRounds = 4, world } = {}) {
     for (let si = 0; si < speakers.length; si++) {
       const k = speakers[si];
       if (si) await sleep(250);   // 免费池并发挤掉（429）防护：发言者之间留一点间隔
+
+      // —— 非追问拍：镜子只接一句、不抛探测（体验节奏的核心；旧实现这里必定抛一枚）——
+      //   探测装配（薄弱点 / 概念覆盖 / wpHint）整段跳过，turns[k] 已由 reflectTurn 填好；
+      //   第二段循环照常播出，只是发的是 reflect 事件、不进 probes 序列。
+      if (!asking) {
+        turns[k] = await reflectTurn(students[k], {
+          // reference = 教案原文：Γ 拿它当"标准说法"，量人这句离它多远
+          i: k, round, beat, teacherReply: teacherReply || '', seed: round * 5 + k * 3,
+          reference: lessonText || '',
+        });
+        continue;
+      }
+
       // 本轮探测任务：优先把这一枚探测钉到"未消耗、严重度最高"的薄弱点上（确定性定位）；
       // 同一轮多位发言者各取一个不同的薄弱点（按 si 偏移），避免两人问同一处。
       let wp = null, wi = 0;
@@ -552,7 +839,15 @@ function createSession(lesson, { maxRounds = 4, world } = {}) {
         wpHint = LAND_HINT(lessonText, round);
       } else {
         target = probeTarget(concepts, k, round);
-        kind = probeKind(k, round);
+        // EIG 信息调度：这一轮抛哪一类，按"哪枚问的信息量最大"挑，并避让上一轮问过的方向。
+        //   recentTypes = 本场已抛出的探测类型（最近的几条），用于算"连续重复"折扣；
+        //   responseMode = 老师这一轮的作答状态，答得流畅/卡住都会调低该方向的 EIG。
+        kind = probeKind(k, round, {
+          responseMode: inferResponseMode(teacherReply),
+          // 2026-09-29 修：传全场类型（非最近4枚）——"本场还没照到的类"是全场语义，
+          // 传短窗会让 13 类名单里末位的类型（如 gap/extend）永远进不了覆盖池。
+          recentTypes: probes.map((p) => p.type),
+        });
         targetIdx = (((k + round - 1) % Math.max(1, concepts.length)) + Math.max(1, concepts.length)) % Math.max(1, concepts.length);
         const spec = buildQuestionSpec({
           target, probeType: kind, weakPoint: null,
@@ -589,6 +884,24 @@ function createSession(lesson, { maxRounds = 4, world } = {}) {
     for (let si = 0; si < speakers.length; si++) {
       const st = students[speakers[si]], turn = turns[speakers[si]];
       if (si) await sleep(SILENCE_PAUSE);   // 沉默：轮到开口前先留白
+
+      // —— 非追问拍：这一拍不产出探测，只发一句"接住"的话—————————————————
+      //   不发 probe_stop 之类内部标签，也不进 probes 序列（它不是探测）。
+      if (turn && turn.beat && turn.beat !== BEAT.DEEPEN) {
+        if (turn.say) {
+          onEvent({
+            type: 'reflect', round, beat: turn.beat, beatText: BEAT_TEXT[turn.beat] || '接住你说的话',
+            name: st.name, text: turn.say, asks: turn.beat === BEAT.ECHO,
+          });
+          onLog(`  ${st.name}［${BEAT_TEXT[turn.beat] || '接住'}］：${turn.say}`);
+          st.last = turn.say;
+          st.memory.push({ round, text: turn.say });
+          memory.push({ round, speaker: st.name, text: turn.say });
+          w.addArtifact({ owner: st.id, kind: 'artifact', payload: { type: 'note', role: 'reflect', text: turn.say, round } });
+        }
+        continue;   // 不进 probes、不算 llmOk 探测数
+      }
+
       // ⚠️ 2026-09-11：Δp / P / E / σ² / H 与"自评理解度 R"全部删除。学生头顶不再表示任何"程度"。
       onEvent({ type: 'probe', round, name: st.name, mis: st.mis });
       await sleep(200);
@@ -611,8 +924,12 @@ function createSession(lesson, { maxRounds = 4, world } = {}) {
     const llmOk = turns.filter((t) => t.usedLLM).length;   // 本轮真走 LLM 的学生数（诚实标注用）
     const roundProbes = probes.filter((p) => p.round === round);
     // 机器只报事实：这一轮学生问了几枚；"你答到了几枚"要等人类课后逐条判（不预判）
-    onEvent({ type: 'round_end', round, canContinue, llmOk, probeCount: roundProbes.length });
-    onLog(`第${round}轮：学生抛出探测 ${roundProbes.length} 枚（LLM 学生 ${llmOk}/${students.length}）· 你答到了几枚，课后逐条对照着判`);
+    onEvent({ type: 'round_end', round, beat, beatText: BEAT_TEXT[beat], canContinue, llmOk, probeCount: roundProbes.length });
+    if (asking) {
+      onLog(`第${round}轮：学生抛出探测 ${roundProbes.length} 枚（LLM 学生 ${llmOk}/${students.length}）· 你答到了几枚，课后逐条对照着判`);
+    } else {
+      onLog(`第${round}轮：这一拍镜子没追问，只接住了先生的话（不统计探测枚数）。`);
+    }
     rounds.push({ round, utterances, llmOk, probes: roundProbes, teacherReply: teacherReply || '' });
     return { round, canContinue };
   }
@@ -715,6 +1032,43 @@ function createSession(lesson, { maxRounds = 4, world } = {}) {
     }));                                                        // Δ*：问够才三划分
     const fading = zpdFading(probes);                          // ZPD：脚手架渐退曲线
     const weakGraph = buildWeakGraph([{ concepts, weakPoints: weakPool, probes }]);  // G：盲区网
+
+    // ── Λ 概念格 · Σ 覆盖骨架 · Φ 搬运（2026-09-25 落：docs/09 §八唯二的"路线"补上）───────
+    // 形式背景的对象不是"课"，是**你这节课一次次开口的那一轮**（单课内也能算，格才有意义）；
+    // 属性＝该轮话里触发的弱信号类型（jargon/jump/abstract/parrot/omit，与 detectWeakPoints 同源）。
+    // 于是 Λ 回答"哪几轮是同一个毛病"，Σ 回答"这些毛病在时间轴上堆成什么形状"。
+    // ══ Λ / Σ / Φ 三件 ══
+    const mineRounds = memory
+      .filter((m) => m.speaker === '老师' && m.text)
+      .map((m) => ({ round: m.round, text: String(m.text) }))
+      .sort((a, b) => (a.round || 0) - (b.round || 0));
+    const coPairs = geom.cooccurrence({ lines: memory, concepts });      // β 与 Φ 共用同一份共现证据
+    // 信号源用"本句 + 前一句"的并集（与 β 共现的 window=1 同理）：
+    //   单独一句常常凑不齐五类信号里的任一条（它们多半要靠上下文才判得出来），
+    //   只看单句会让 Λ 在任何课上都是空集——那不是诚实，是没接上。
+    const roundHits = mineRounds.map((r, i) => {
+      const hits = detectWeakPoints(r.text, concepts);
+      const ctx = i > 0 ? `${mineRounds[i - 1].text}。${r.text}` : r.text;
+      const ctxHits = i > 0 ? detectWeakPoints(ctx, concepts) : [];
+      const sigs = [...new Set([...hits, ...ctxHits].map((w) => w.signal))];
+      // 光靠五类弱信号当属性太窄：这堂课整课检测下来是空集，只有某一轮蹦出几条，
+      // 格就只剩一个节点。补一条每轮都有的确定性文本事实（该轮回答是否带出前提/例子/边界），
+      // 与 detectWeakPoints 同源口径（isClarifying），不是新造的判据。
+      const clarifiedByThisRound = teacherReplies.some((tr) => tr.round === r.round && tr.clarifying);
+      if (clarifiedByThisRound) sigs.push('clarify');
+      return { round: r.round, text: r.text, signals: sigs, hits };
+    });
+    // Λ：形式概念分析（枚举 2^|M| 子集取闭包去重；不是 Ganter NextClosure——闭包不保序，见 lattice.js 注释）
+    const lattice = lat.analyzeLattice(roundHits.map((r) => ({ id: r.round, title: `第${r.round}轮`, signals: r.signals })));
+    // Σ：把每轮被钉出的口子当下云点，课时轴当 filter，看它们沿时间铺成什么
+    //   label 截短——薄教案下"概念"就是整句，整句塞进人话里没法读。
+    const nerve = lat.nerveSkeleton({
+      points: roundHits.flatMap((r) => r.hits.map((w) => ({ round: r.round, label: String(w.concept).slice(0, 8) }))),
+      coverRadius: 1.5,
+    });
+    // Φ：逐段算"这一轮相对上一轮搬了多远"（共现即地面代价，无共现就不出数）
+    const transport = geom.transportAlong({ lines: mineRounds, concepts, pairs: coPairs });
+
     const gains = {
       points: pts.length,                       // 你讲出的要点条数
       replies: teacherReplies.length,           // 你回答了几轮
@@ -739,13 +1093,33 @@ function createSession(lesson, { maxRounds = 4, world } = {}) {
       conceptEntropy: Number(cov.entropy.toFixed(2)),
       conceptEntropyMax: Number(cov.maxEntropy.toFixed(2)),
       meaning: w.relatedness(teacher.id),                        // 意义供给 = 教师在 R 图度中心性（共在他人数）
+
+      // ── 几何算子层（Γ / Φ / β / ⊕，2026-09-25 落）────────────────
+      // 四条都只描述形状，不给人打分（A2）。它们进纪要，是让人**看见**自己话的形状。
+      trajectory: geom.trajectory(memory.filter((m) => m.speaker === '老师')),  // ⊕：你原话的保序回放
+      // Φ：取你说过的**最长的一段**做断链定位（短句无从定位，报出来是噪音）
+      breakPoint: (() => {
+        const mine = memory.filter((m) => m.speaker === '老师' && m.text)
+          .slice().sort((a, b) => String(b.text).length - String(a.text).length);
+        if (!mine.length) return null;
+        const r = geom.findBreak({ utterance: String(mine[0].text), reference: lessonText || '' });
+        return r.onTarget ? null : { round: mine[0].round, tail: r.tail };
+      })(),
+      shape: (() => {                                                            // β：概念有没有绕成圈
+        const h = geom.homology({ concepts, pairs: coPairs });
+        return { ...h, speak: geom.describeShape(h, concepts) };
+      })(),
+      // Λ / Σ / Φ 三条（2026-09-25 落）
+      lattice,
+      nerve,
+      transport,
     };
 
     // —— 教师元认知收益层（需求⑥：教中学 / protégé effect + IOED + 费曼）——
     // 把课堂里**真实说过的话**（你的要点、你是否带出前提/例子、学生问了什么、你答了什么）整理成
     // 人话反馈：不替你下"答到了没有"的结论，而是把问题与你的回答并排放好，逼你自己正视。
     const teacherDiag = teacherDiagnosis({ points: pts, teacherReplies, probes });
-    let teacherReportMd = teacherReport(teacherDiag, { title: lessonTitle });
+    let teacherReportMd = teacherReport(teacherDiag, { title: lessonTitle, studentCount: (typeof students !== 'undefined' ? students.length : 1) });
     // 概念覆盖（信息论，非掌握度）：把"探测覆盖多少要点 / 剩余盲区"作为可观测事实报给教师
     const covLine = `本节课你讲了 ${cov.total} 个要点，学生探测覆盖了 ${cov.covered} 个`
       + `（盲区：${cov.uncovered.length ? cov.uncovered.join('、') : '无'}）；`
@@ -759,6 +1133,38 @@ function createSession(lesson, { maxRounds = 4, world } = {}) {
       + `收到但偏空泛、留给你自己判的（BND）：${verdictCounts.BND} 枚；`
       + `没收到的（NEG）：${verdictCounts.NEG} 枚。\n`
       + `POS 只表示"先生的回答里出现了前提/例子/边界"这个文本特征，不代表你答透了——那一步永远由你判。`;
+
+    // ── ⊕ 轨迹回放（自由幺半群）：严���保序，顺序本身就是信息 ──
+    // 不是把 transcript 换个位置重贴一遍——自由幺半群的要点是**不可交换**：
+    // 先说 A 再说 B，跟先说 B 再说 A 是两回事。所以这里带轮次编号回放你自己的话，
+    // 让人看见自己话是怎么一节一节长起来的（回看时顺序不能乱）。
+    const traj = gains.trajectory;
+    if (traj && traj.length > 0) {
+      teacherReportMd += '\n\n## 你在这节课上说过的话（保序回放）\n'
+        + traj.sequence.map((s) => `第${s.round}轮：${s.text}`).join('\n')
+        + `\n\n（共 ${traj.length} 段，顺序不可交换：先说后说不是一回事，回放时不能打乱。）`;
+      // Φ：只在明显塌陷时提一句，不每段都判——每句都报"你跳走了"就成了挑刺。
+      if (gains.breakPoint && gains.breakPoint.tail) {
+        teacherReportMd += `\n第 ${gains.breakPoint.round} 轮那段，后半截你带到了「${gains.breakPoint.tail}」，`
+          + `跟前半截不是一条线上的。它标的是**对齐塌陷的位置**，不是你有错。\n`;
+      }
+    }
+
+    // ── β 拓扑（Vietoris–Rips）：这几个概念在你话里绕成圈了吗 ──
+    // 诚实口径：Rips 滤只有增长、没有分裂，所以环一旦成形不会消亡——
+    //   这里报的是它的**出生半径**（环有多紧），不是寿命。
+    const shape = gains.shape;
+    if (shape && (shape.cycles.length || shape.clusters.length)) {
+      let t = '\n\n## 这几个概念在你的话里长成了什么形状\n';
+      t += shape.speak.line + '\n';
+      if (shape.clusters.length) {
+        t += `另外，有几撮是贴在一起的：` + shape.clusters
+          .filter((c) => c.verts.length > 1)
+          .map((c) => c.verts.map((v) => concepts[v]).join('·')).join('；') + '。\n';
+      }
+      t += `（用 Vietoris–Rips 滤看共现：共现越多距离越近。环的"紧"用出生半径量，越小越咬得死。）`;
+      teacherReportMd += t;
+    }
 
     // 路线-cheap：G 盲区网 + m 证据区间（人话、不评分、不露内部数字）
     if (weakGraph.mainHubs.length) {
@@ -774,17 +1180,483 @@ function createSession(lesson, { maxRounds = 4, world } = {}) {
       if (wide.length) teacherReportMd += '有几处机器尤其没把握，值得你多讲一遍：' + wide.join('、') + '。';
     }
 
-    // —— 作品：学生（镜子）共同的《课堂纪要》落盘 ——
+    // ── Λ 概念格（形式概念分析）：哪几轮是同一个毛病 ──
+    //   Λ 与现在的"复现次数"不是一回事：计数只说"它出现过几次"，格能说
+    //   "第 2、4、7 轮这三轮**恰好共享同一组信号**"——那才是可命名的卡点类型。
+    if (lattice && lattice.concepts.length > 1 && lattice.hasStructure) {
+      let t = '\n\n## 你这几轮是同一个毛病吗\n' + lattice.line + '\n';
+      t += lattice.chronic.slice(0, 3).map((c) =>
+        `「${c.intent.join('+')}」：撞在第 ${c.extent.map((i) => roundHits[i] && roundHits[i].round).join('、')} 轮，`
+        + '这几轮的毛病是同一组，不是三次巧合。').join('\n') + '\n';
+      if (lattice.note) t += `（${lattice.note}）`;
+      t += cvg.fcaFixedPointNote(lattice);
+      teacherReportMd += t;
+    }
+
+    // ── Σ 覆盖骨架（Nerve 1-骨架）：盲区沿时间轴铺成什么形状 ──
+    //   Σ 与 β 分工：β 看"概念之间绕不绕成圈"（静态），Σ 看"口子之间随时间挤不挤"（沿时间）。
+    const nrv = lat.describeNerve(gains.nerve);
+    if (nrv.hasShape) {
+      teacherReportMd += '\n\n## 你的口子是散着还是扎堆\n' + nrv.line + '\n';
+    }
+
+    // ── Φ 最优传输（离散 OT，共现作地面代价）：你这节课搬过几次家 ──
+    if (transport && transport.series.length) {
+      teacherReportMd += '\n\n## 你的话搬了几次家\n' + transport.line + '\n';
+      if (transport.note) teacherReportMd += `〔${transport.note}〕\n`;
+    }
+
+    // ── 类比结构分析（映射思想的元应用）：学生搭的类比本身就是一个映射 ──
+    //   Gentner SME：类比 = 源域→靶域映射，映射的是关系而非属性；本算子照见学生建的映射保真/破裂。
+    //   与 Λ/Σ/Φ 同口径守 A2：只描述结构，绝不出"理解度/对错"量。
+    const analogy = await alm.analyzeAnalogMapping({
+      rounds: mineRounds,
+      targetConcept: lessonTitle,
+      lessonContent: lessonText,
+    });
+    if (analogy.found) {
+      teacherReportMd += '\n\n## 你的类比，本身就是一个映射\n' + analogy.body;
+      if (analogy.note) teacherReportMd += `\n〔${analogy.note}〕`;
+    }
+
+    // ── 逐轮触及的概念集合（拓扑共轭 与 Knaster–Tarski 链稳定性共用）──
+    //   提到外层声明：块级 const 跨块引用会 ReferenceError（本文件踩过一次真 bug，不再踩第二次）。
+    const studentRoundConcepts =
+      Array.isArray(concepts) && concepts.length && mineRounds.length
+        ? mineRounds.map((r) => concepts.filter((c) => r.text && r.text.indexOf(c) >= 0))
+        : null;
+
+    // ── 不动点分析（Banach 压缩映射定理）：这面镜子的反射序列在收敛吗 ──
+    //   Φ 的逐轮 W1 距离 = 相邻两轮反射态之间的距离；几何递减 ⇒ 序列 Cauchy ⇒ 收敛到不动点。
+    if (transport && transport.series.length) {
+      const cv = cvg.analyzeConvergence(transport.series);
+      teacherReportMd += '\n\n## 这面镜子照出：你的讲授在自洽收拢吗（不动点）\n' + cv.line + '\n';
+      if (cv.note) teacherReportMd += `〔${cv.note}〕\n`;
+    }
+
+    // ── 拓扑共轭（hf=gh）：你走过的概念图，与教材脉络是同一张吗 ──
+    //   共轭思想：两张“概念转移图”结构同构（仅重标号不同）⇒ 你重建出了作者本来的结构。
+    //   数据派生：教材脉络 = 各 concept 在 lessonText 中首次出现的顺序；
+    //            学生轨迹 = 每轮触及的 concept 集合，按轮次抽出有序轨迹。
+    if (studentRoundConcepts && concepts.length) {
+      const lessonCanonical = concepts
+        .map((c) => ({ c, i: lessonText.indexOf(c) }))
+        .filter((o) => o.i >= 0)
+        .sort((a, b) => a.i - b.i)
+        .map((o) => o.c);
+      const cj = conj.analyzeConjugacy(studentRoundConcepts, lessonCanonical);
+      if (cj.ok) {
+        teacherReportMd += '\n\n## 你的讲法，和作者本来的骨架对得上吗（拓扑共轭）\n' + cj.line + '\n';
+        if (cj.note) teacherReportMd += `〔${cj.note}〕\n`;
+      }
+    }
+
+    // ── Knaster–Tarski：不动点不是"看着不再变了"，而是有定理保证 ──
+    //   与上面 Banach 那条的区别：Banach 走【度量+收缩比】（连续量，阈值是启发式的）；
+    //   这条走【离散格】：逐轮讲到的概念集合一旦成单调链，有限格的链长上界就给出
+    //   "还要几轮必然停下"的精确保证，不需要拍阈值、不需要"再讲几轮看看"。
+    if (studentRoundConcepts && studentRoundConcepts.length >= 2) {
+      const cs = tsk.chainStability(studentRoundConcepts, concepts);
+      if (cs.monotone !== 'none' || cs.stable) {
+        teacherReportMd += '\n\n## 你还要讲几轮才停得下来（Knaster–Tarski 不动点）\n' + cs.line + '\n';
+        teacherReportMd += `〔Knaster–Tarski（Tarski 1955）：完备格上的单调映射必有最小不动点，` +
+          `且不动点集本身仍是完备格。这里格 = 概念的幂集 ${concepts.length} 个元素，` +
+          `严格单调链的长度上界就是它——` +
+          (cs.remainingBound == null
+            ? '本例不成单调链，上界无从给出（诚实：不编）。〕\n'
+            : `剩余上界 ${cs.remainingBound} 轮。〕\n`);
+      }
+    }
+
+    // ── 函子 / 自然变换（镜子自检）：你没改口时，镜面是否前后一致 ──
+    //   自然性 = 同一 stance 跨轮次，镜面结构判定（是否归为“被命名卡点”）应一致。
+    //   数据派生：mirrored = 这轮触及的概念里有被 Λ 慢性卡点命名的；stance = 概念组合签名。
+    if (mineRounds.length >= 2 && lattice && Array.isArray(lattice.chronic)) {
+      const chronicConcepts = lattice.chronic
+        .reduce((acc, c) => acc.concat(c.intent || []), []);
+      const fnRounds = mineRounds.map((r) => {
+        const hit = concepts.filter((c) => r.text && r.text.indexOf(c) >= 0);
+        const mirrored = hit.some((c) => chronicConcepts.indexOf(c) >= 0);
+        return { round: r.round, stance: hit.join('|'), mirrored };
+      });
+      const fj = fn.checkNaturality(fnRounds);
+      if (fj.ok) {
+        teacherReportMd += '\n\n## 镜面自己前后一致吗（函子自然性）\n' + fj.line + '\n';
+        if (fj.note) teacherReportMd += `〔${fj.note}〕\n`;
+      }
+    }
+
+    // ── 互模拟商：你翻来覆去，其实归到几个根误类 ──
+    //   把每轮看成状态、弱信号集合看成观察标签，做互模拟划分求精 → 等价类坍缩。
+    if (mineRounds.length >= 2) {
+      const bj = bis.bisimQuotient(mineRounds.map((r) => ({ round: r.round, text: r.text })));
+      if (bj.ok) {
+        teacherReportMd += '\n\n## 你翻来覆去其实就几个根误（互模拟商）\n' + bj.line + '\n';
+        if (bj.note) teacherReportMd += `〔${bj.note}〕\n`;
+      }
+    }
+
+    // ── 同指识别（复合映射的纤维 / 商）：你不同说法，指的可是同一个东西 ──
+    //   用户洞见：1→2、2→3 是映射，合成 1→3 是复合映射（不变元）；1→N 是关系，
+    //   其反向 N→1 需归一化（商）。镜子建这个商：把 N 个表达坍缩成被识别的 1 个东西。
+    //   数据派生：每轮原话 → 指到的规范概念（concepts）；跨轮不同表达指同概念 ⇒ 同指簇。
     //
-    // ⚠️ 2026-10-19 合规：《人工智能生成合成内容标识办法》（网信办等四部门，2025-09-01 施行）
-    //   第四条（显式标识）第五条（隐式标识）第八条（须在用户协议中明示标识方法与样式）。
-    //   导出文件同时带两层标识：**首行可见的显式标注** + **紧随其后的 HTML 注释式隐式标识**
-    //   （内容属性 / 服务提供者 / 内容编号），删改其一即违规。
-    const mark = (id, what) => `> ⚠️ 本文含 AI 生成内容（AI 学生由大模型扮演）｜生成方：广州红尘灵境｜内容编号：${id}\n`
-      + `<!-- 隐式标识：内容属性=人工智能生成合成；服务提供者=广州红尘灵境；内容编号=${id}；生成内容=${what}；依据=人工智能生成合成内容标识办法(2025-09-01施行) -->\n\n`;
+    // ⚠️ 2026-09-25 夜修正（真 bug）：semanticAsk 原先声明在下面 referent 的 if 块【内部】，
+    //    而 composite 块（以及本次新增的单值性检查）在块外引用它——const 是块级作用域，
+    //    两个 if 条件完全相同，所以走到就必然 ReferenceError。单元测试只测模块、没跑 finalize，
+    //    一直没暴露。现提升到 if 块之外，供同指识别 / 复合映射 / 单值性共用。
+    const semanticAsk = (typeof llm.llmUsable === 'function' && llm.llmUsable())
+      ? async (text, cs) => {
+          const sys = '你是镜子里的语义裁判。只输出学生这段话指到的规范概念名（从给定列表选，可多个，用顿号隔开，没有就输出"无"）。不评分、不解释。';
+          const usr = `规范概念列表：${cs.join('、')}。\n学生原话：${text}\n指到哪些？`;
+          const r = await llm.orChat(sys, usr, { maxTokens: 60, deadline: 8000 }).catch(() => '');
+          if (!r || r.indexOf('无') >= 0) return [];
+          return r.split(/[、，\s]+/).filter((x) => cs.indexOf(x) >= 0);
+        }
+      : undefined;
+    if (mineRounds.length >= 2 && Array.isArray(concepts) && concepts.length) {
+      const utts = mineRounds.map((r) => ({ source: '你', round: r.round, text: r.text || '' }));
+      // 语义增强钩子已在上方声明（有 LLM 时抓"奶茶排队"这种不提名但同指的表达）；无 key 为 undefined，回退词面。
+      const rj = await ref.referentCluster(utts, concepts, { semanticAsk });
+      if (rj.ok && rj.clusters.length) {
+        teacherReportMd += '\n\n## 你不同说法，指的可是同一个东西（同指识别）\n' + rj.line + '\n';
+        if (rj.note) teacherReportMd += `〔${rj.note}〕\n`;
+      }
+    }
+
+    // ── 多层复合映射（g = f_N∘…∘f_1）：你 N 轮合起来是一步什么映射 ──
+    //   用户追问 1→2→3→…→N 的多层复合：每层是一次映射，合成后压成一步直接 1→N 的净映射。
+    //   镜子照出：哪层是恒等/扩张/收窄/重构、有没有绕圈空转（互为逆层）、净变换把起点态变到哪。
+    //   与同指识别互补：同指是 N→1 的【静态商】，本段是逐层看"商怎么被一层层织出来"。
+    if (mineRounds.length >= 2 && Array.isArray(concepts) && concepts.length) {
+      const roundSetsForComp = mineRounds.map((r) => ({
+        round: r.round,
+        concepts: concepts.filter((c) => r.text && r.text.indexOf(c) >= 0),
+      }));
+      const lessonCanonicalComp = (lessonText && Array.isArray(concepts) && concepts.length)
+        ? concepts.map((c) => ({ c, i: lessonText.indexOf(c) }))
+            .filter((o) => o.i >= 0).sort((a, b) => a.i - b.i).map((o) => o.c)
+        : [];
+      const cp = await comp.analyzeComposite(roundSetsForComp, concepts, {
+        lessonCanonical: lessonCanonicalComp,
+        semanticAsk,
+      });
+      if (cp.ok) {
+        teacherReportMd += '\n\n## 你 N 轮合起来，是一步什么映射（多层复合映射）\n' + cp.line + '\n';
+        if (cp.note) teacherReportMd += `〔${cp.note}〕\n`;
+      }
+    }
+
+    // ── 概念映射网（大模型抽映射 + 零权重模型诊断）：这面镜子把你讲的"概念→概念"织成一张图 ──
+    //   用户拍板（2026-09-25 夜）：权重无关引擎做推理内核，大模型只在"需要自然语言理解的地方"接入。
+    //   本段即具象点：人类自然语言讲授 → 大模型抽出映射 → mapmodel 零权重照出断头/环/缝隙（盲区）。
+    if (mineRounds.length && Array.isArray(concepts) && concepts.length) {
+      try {
+        const taught = mineRounds.map((r) => r.text || '').join('\n');
+        const mb = await mbridge.buildModelFromTeaching(taught, { concepts, deadline: 12000 });
+        if (mb.maps.length) {
+          let line = `你这堂课讲出来的概念，被连成了一张映射网（共 ${mb.maps.length} 条映射，`
+            + `大模型抽取=${mb.usedLLM ? '是' : '否（无 key，回退到词面）'}）：\n`;
+          const bs = mb.blindSpots;
+          if (bs.deadEnds.length)
+            line += `· 断头路（讲了但没再延伸的概念）：${bs.deadEnds.join('、')}——这些可能就是你的盲区。\n`;
+          if (bs.orphans.length)
+            line += `· 孤源（只被别人提到、自己从没被当作起点）：${bs.orphans.join('、')}。\n`;
+          if (bs.cycles.length)
+            line += `· 绕圈（概念映射绕回自己）：${bs.cycles.length} 处，净效果≈空转。\n`;
+          if (bs.gapPairs > 0)
+            line += `· 结构缝隙：有 ${bs.gapPairs} 对概念在网中互不连通，可能漏了连接。\n`;
+          if (!bs.deadEnds.length && !bs.orphans.length && !bs.cycles.length && bs.gapPairs === 0)
+            line += '· 这张网暂时没有断头、没有孤源、没有环、没有缝隙——结构是自洽的。\n';
+          teacherReportMd += '\n\n## 你讲的概念，连成了一张映射网（断头/孤源/环/缝隙）\n' + line;
+
+          // ── 米田引理：你讲的这些名字，有的其实是同一个东西 ──
+          //   依据：米田嵌入 y: A ↦ Hom(-,A) 全忠实 ⇒ 关系剖面相同者在图里不可区分。
+          //   只报"分不开"，不判对错、不评分（守 A2）；approximate=true 由模块自带，不自称同构证明。
+          const yind = yon.indistinguishable(mb.model);
+          if (yind.groups.length) {
+            teacherReportMd += '\n\n## 你讲的两个名字，可能其实是同一个东西（米田引理）\n'
+              + yind.line + '\n〔' + yind.note + '〕\n';
+          }
+          // 全貌/规律：一个概念的"全貌"= 它被所有关系决定的不变核（米田引理：对象由其所有关系唯一确定）。
+          //   这里把它显影成一句话，不评分、只陈述事实。
+          const sample = concepts.find((c) => mb.model.concepts().includes(c)) || mb.model.concepts()[0];
+          if (sample) {
+            const co = yon.coReach(mb.model, sample);
+            teacherReportMd += '\n\n## 这概念的"全貌"：被所有关系决定的不变核（米田引理）\n'
+              + `「${sample}」经由所有指向它的关系所决定的不变结构，就是这概念的【全貌 / 规律】——`
+              + `你从越多角度逼近它，照出的都是同一个核（共 ${co.items.length} 条入射关系参与决定）。\n`
+              + '〔这是"极限=同一事物的全貌"在数学上的精确对应：范畴极限 = 与所有视角相容的万有对象。〕\n';
+          }
+
+          // ── Knaster–Tarski：这张网上"走到底"的那一步，是最小不动点 ──
+          //   传播算子 F(X)=X∪out(X) 在幂集格（有限完备格）上单调 ⇒ 最小不动点存在，
+          //   Kleene 迭代 ⊔ₙ Fⁿ(⊥) 把它造出来，且迭代次数有精确上界（不需要轮询到"看着不再变"）。
+          const seeds = bs.orphans.length ? bs.orphans : mb.model.concepts().slice(0, 1);
+          const fp = tsk.reachFixpoint(mb.model, seeds);
+          if (fp.ok) {
+            teacherReportMd += '\n\n## 沿着你教的映射一直走，会停在哪（最小不动点）\n'
+              + fp.line + '\n〔' + fp.note + '〕\n';
+          }
+
+          // ── 伽罗瓦连接：镜子本体 —— 你以为讲了一个点，其实牵连了一片却没说 ──
+          //   数学：FCA 派生算子 ↑↓ 构成伽罗瓦连接，复合 ↓↑ 是闭包算子，概念=该连接的不动点
+          //   （Basic Theorem of FCA, Wille 1982）。盲区 = 所说开集 ≠ 其闭包。
+          //   只对用户点名的 lesson 概念算盲区，且只报非空者，避免噪音（守 A2，不评分）。
+          const gctx = gal.fromMapModel(mb.model);
+          const blindLines = [];
+          for (const c of concepts) {
+            const bs2 = gctx.blindSpot(c);
+            if (bs2.ok && bs2.blind.length) blindLines.push(`· ${bs2.line}`);
+          }
+          if (blindLines.length) {
+            teacherReportMd += '\n\n## 这面镜子照出：你讲了这些，却漏说了它们牵连的（伽罗瓦连接）\n'
+              + blindLines.slice(0, 6).join('\n') + '\n'
+              + '〔闭包算子 ↓↑ 是扩张且幂等的，概念=该伽罗瓦连接的不动点；'
+              + '盲区=所说集合不等于它的闭包——你没明说、却被你的讲授结构蕴含的东西。〕\n';
+          }
+
+          // ── 余代数 / 互模拟：条条大道通罗马的严格判据 ──
+          //   数学：互模拟=谓词变换子的最大不动点（Knaster–Tarski gfp 对偶，Rutten 2000）。
+          //   若课程里存在两条"传授路径"（不同概念各自展开成一个子图），且这两张子图互模拟，
+          //   则它们通向同一个理解——这就是"条条大道通罗马"的定理版说法。
+          //   这里只做轻量探测：取两个被点名概念各自的出邻子图，判定是否互模拟（有界，超界诚实跳过）。
+          if (concepts.length >= 2) {
+            const subStates = [];
+            const stepOf = (root) => {
+              const seen = new Set([root]); const frontier = [root];
+              while (frontier.length) {
+                const x = frontier.shift();
+                for (const m of mb.model.maps()) {
+                  if (m.from === x && !seen.has(m.to)) { seen.add(m.to); frontier.push(m.to); }
+                }
+              }
+              return [...seen];
+            };
+            const a = concepts[0], b = concepts[1];
+            const states = [...new Set([...stepOf(a), ...stepOf(b)])];
+            if (states.length <= 40) {
+              const step = (s) => mb.model.maps().filter((m) => m.from === s).map((m) => m.to);
+              const bi = coal.bisimilar(a, b, states, step, { maxPairs: 1600 });
+              if (!bi.unknown) {
+                teacherReportMd += '\n\n## 你从不同角度讲的，通到同一个理解了吗（互模拟 / 条条大道通罗马）\n'
+                  + (bi.bisimilar
+                    ? `「${a}」与「${b}」各自的展开互模拟——它们结构等价，通向同一个理解。这正是"条条大道通罗马"的定理版说法（互模拟=最大不动点）。\n`
+                    : `「${a}」与「${b}」各自的展开【不】互模拟——它们通向的理解并不相同，你的讲授在这两点上还没收拢成同一处。\n`)
+                  + '〔互模拟是谓词变换子的最大不动点（与最小不动点同机两面）；镜子本身即一个余归纳流，append-only 是它的数学根据。〕\n';
+              }
+            }
+          }
+        }
+      } catch (_) { /* 抽映射失败不影响主线，静默跳过 */ }
+    }
+
+    // ── 函数思想（大学数学第2节）：单值性 / 覆盖 / 意象vs定义 ──
+    //   文献支撑：Vinner & Dreyfus 1989（意象≠定义）；Evangelidou et al. 2004（把函数讲窄成一一对应
+    //   是记录在案的经典误解）；funext 外延相等；函数=全+单值、反函数⟺双射。
+    //   ⚠️ 单值性(原话→概念)、覆盖(值域/对应域)、意象vs定义(教材定义 vs 你举的例子) 直接接在这里。
+    //      外延相等 与 可逆性 需要干净的【输入→输出】函数对象，而 mapbridge 产出的是多值关系
+    //      （一概念可有多条出边），不是函数——所以它们改由 teachingfn.js 接：
+    //      那里用【探测→你的回答】构造真函数（每个探测点对应一次回答），是唯一不失真的地方。
+    // 定义与例子宽窄是否冲突——三种表示段要用它决定"要不要提示补表格"，
+    //   故提到外层（块级 const 跨块引用会 ReferenceError，本文件踩过两次）。
+    let defExampleConflict = false;
+    if (mineRounds.length && Array.isArray(concepts) && concepts.length) {
+      try {
+        // ① 单值性：一话多指 ⇒ 非良定义（是关系不是函数）⇒ 真歧义
+        const wd = await fnc.checkWellDefined(
+          mineRounds.map((r) => ({ round: r.round, text: r.text || '' })), concepts, { semanticAsk });
+        if (wd.ok) {
+          teacherReportMd += '\n\n## 你的表达满足"函数"的单值性吗（良定义）\n' + wd.line + '\n';
+          if (wd.note) teacherReportMd += `〔${wd.note}〕\n`;
+        }
+        // ② 覆盖：值域 vs 对应域（缺口/越界）。
+        //    totality（"提到了但没解释"）需要可靠的"讲清楚"信号，目前没有，故 domain 传与 image 相同，
+        //    不臆造"非全"结论——诚实留白，等有信号再补。
+        const mentioned = concepts.filter((c) => mineRounds.some((r) => (r.text || '').indexOf(c) >= 0));
+        const cov = fnc.analyzeCoverage({ domain: mentioned, image: mentioned, codomain: concepts });
+        if (cov.ok) {
+          teacherReportMd += '\n\n## 值域覆盖到对应域了吗（覆盖缺口）\n' + cov.line + '\n';
+          if (cov.note) teacherReportMd += `〔${cov.note}〕\n`;
+        }
+        // ⑤ 意象 vs 定义：教材定义 vs 你举的例子，口径是否等宽（只报错位，不错位就不出声）
+        const ivd = fnc.imageVsDefinition(lessonText || '', mineRounds.map((r) => r.text || ''));
+        if (ivd.ok && (ivd.narrowed || ivd.widened)) {
+          defExampleConflict = true;
+          teacherReportMd += '\n\n## 你的例子和你的定义，是同一个宽窄吗（意象 vs 定义）\n' + ivd.line + '\n';
+          if (ivd.note) teacherReportMd += `〔${ivd.note}〕\n`;
+        }
+      } catch (_) { /* 不影响主线 */ }
+    }
+
+    // ── 函数思想（续一）：讲授本身就是一个函数 f：概念 ↦ 你的回答 ──
+    //   这一簇是 function.js 里 invertibility（反函数）与 extensionalEquality（funext）
+    //   唯一能【诚实接线】的地方：它们需要一个干净的输入→输出函数对象，而
+    //   mapbridge 的"概念→概念"是多值关系（一条概念可有多条出边），硬套会失真；
+    //   问答对则是真函数——每个探测点对应一次回答。
+    //   ⚠️ 口径：只判单射（⟺左逆存在 ⇒ 能唯一反推），不判满射、不称双射——
+    //      本构造下没有自然的对应域，用值域反推会让满射恒真（那是假结论）。
+    if (Array.isArray(probes) && probes.length && Array.isArray(concepts) && concepts.length) {
+      try {
+        const af = tfn.buildAnswerFunction(probes, concepts);
+        if (af.ok) {
+          teacherReportMd += '\n\n## 听你答案的人，能反推出他该问什么吗（可逆性）\n' + af.line + '\n';
+          if (af.note) teacherReportMd += `〔${af.note}〕\n`;
+        }
+        const sh = tfn.answerFunctionShift(probes, concepts);
+        if (sh.ok) {
+          teacherReportMd += '\n\n## 你前后半堂，是同一个讲法吗（外延相等）\n' + sh.line + '\n';
+        }
+      } catch (_) { /* 不影响主线 */ }
+    }
+
+    // ── 函数思想（续二）：有界性 —— 你讲清"到什么份上就不算数"了吗 ──
+    //   函数有界 = 存在上下界；迁移到讲授 = 你是否为这个概念划出了成立范围。
+    //   两条证据都是【计数】：边界型探针问答数 + 你话里的边界表述。不评分（守 A2）。
+    if (Array.isArray(concepts) && concepts.length) {
+      try {
+        const bd = tfn.boundedness({ concepts, rounds: mineRounds, probes });
+        if (bd.ok) {
+          teacherReportMd += '\n\n## 你讲清"到什么份上就不算数"了吗（有界性）\n' + bd.line + '\n';
+          if (bd.note) teacherReportMd += `〔${bd.note}〕\n`;
+        }
+      } catch (_) { /* 不影响主线 */ }
+    }
+
+    // ── 函数思想（续四）：保号性 —— 你给的方向/符号判断，在邻近情形里还保号吗 ──
+    //   局部保号性 lim f=A>0 ⇒ 去心邻域内 f>A/2；迁移到讲授 = 你的带符号断言是否经得起"翻号反例"检验。
+    //   两条证据都是【计数】：保号型探针问答数 + 你话里方向性判断的"保持范围/翻号反例"信号。不评分（守 A2）。
+    if (Array.isArray(concepts) && concepts.length) {
+      try {
+        const sp = tfn.signPreservation({ concepts, rounds: mineRounds, probes });
+        if (sp.ok) {
+          teacherReportMd += '\n\n## 你给的方向判断，在邻近情形里还保号吗（保号性）\n' + sp.line + '\n';
+          if (sp.note) teacherReportMd += `〔${sp.note}〕\n`;
+        }
+      } catch (_) { /* 不影响主线 */ }
+    }
+
+    // ── 函数思想（续五）：阶比较 —— 你做的"谁比谁高/低阶、等价、可忽略"判断，锚定极限过程了吗 ──
+    //   阶 O/o/∼ 是偏序、且必须相对于极限过程才有意义；"等价"f∼g=lim f/g=1 但 f≠g（经典误区）。
+    //   两条证据都是【计数】：阶比型探针问答数 + 你话里阶判断的"极限过程锚定/等价≠相等"信号。不评分（守 A2）。
+    if (Array.isArray(concepts) && concepts.length) {
+      try {
+        const oc = tfn.orderComparison({ concepts, rounds: mineRounds, probes });
+        if (oc.ok) {
+          teacherReportMd += '\n\n## 你做的阶比较，锚定极限过程了吗（阶比较）\n' + oc.line + '\n';
+          if (oc.note) teacherReportMd += `〔${oc.note}〕\n`;
+        }
+      } catch (_) { /* 不影响主线 */ }
+    }
+
+    // ── 函数思想（续六）：极限运算法则前提 ── 你做极限运算时，先确认法则前提了吗 ──
+    //   极限运算法则前提"各子极限存在且有限"（Freek Wiedijk HOL LIM_ADD；Eberl Isabelle tendsto_intros；
+    //   商的法则分母≠0 = 局部保号性推论；未定式处理 = orderComparison 阶比较）。
+    //   两条证据都是【计数】：法则前提型探针问答数 + 你话里运算表述的"前提确认/未定式误区"信号。不评分（守 A2）。
+    if (Array.isArray(concepts) && concepts.length) {
+      try {
+        const lp = tfn.lawPremise({ concepts, rounds: mineRounds, probes });
+        if (lp.ok) {
+          teacherReportMd += '\n\n## 你做极限运算时，先确认法则前提了吗（运算法则）\n' + lp.line + '\n';
+          if (lp.note) teacherReportMd += `〔${lp.note}〕\n`;
+        }
+      } catch (_) { /* 不影响主线 */ }
+    }
+
+    // ── 函数思想（续七）：夹逼准则（极限存在准则Ⅰ）── 你给的范围断言，三个条件齐了吗 ──
+    //   去心邻域内 g≤f≤h 处处成立 且 lim g = lim h = 同一个 A ⇒ lim f = A，三条件缺一不可。
+    //   与已有算子咬合：局部有界性＝只夹一边的弱化版；保号性＝用两个常数界夹逼的特例。计数不评分（守 A2）。
+    if (Array.isArray(concepts) && concepts.length) {
+      try {
+        const sq = tfn.squeezeBounds({ concepts, rounds: mineRounds, probes });
+        if (sq.ok) {
+          teacherReportMd += '\n\n## 你给的范围断言，夹逼三条件齐了吗（夹逼准则）\n' + sq.line + '\n';
+          if (sq.note) teacherReportMd += `〔${sq.note}〕\n`;
+        }
+      } catch (_) { /* 不影响主线 */ }
+    }
+
+    // ── 函数思想（续八）：柯西极限存在准则（极限存在准则Ⅱ）── 你和上一轮的自己，差得越来越小了吗 ──
+    //   整套算子里唯一一条【不预设终点】的判据：只看相邻表述的内部差，不预设"该怎么讲才对"。
+    //   与 A2（镜子不评分）在数学上精确对应——柯西只判"极限存在"，不给出极限是什么。计数不评分。
+    if (Array.isArray(concepts) && concepts.length) {
+      try {
+        const cy = tfn.cauchyConvergence({ concepts, rounds: mineRounds, probes });
+        if (cy.ok) {
+          teacherReportMd += '\n\n## 你和上一轮的自己，差得越来越小了吗（柯西准则）\n' + cy.line + '\n';
+          if (cy.note) teacherReportMd += `〔${cy.note}〕\n`;
+        }
+      } catch (_) { /* 不影响主线 */ }
+    }
+
+    // ── 函数思想（续九）：归纳鸿沟（黎曼已证事实的教学面）── "例子都对"到"所以成立"，中间那步靠什么 ──
+    //   黎曼猜想的零点已数以万亿计逐个验证、无一反例，它至今仍是猜想——例子支撑的是信心，不是结构。
+    //   红线：只用"已证的事实"（数值验证不构成证明，这个元事实已证），猜想本体不进产品逻辑。
+    //   只在有信号（例子跳全体的话术 / 鸿沟型探测）时出声，不在每份报告里刷存在感。计数不评分（守 A2）。
+    if (Array.isArray(concepts) && concepts.length) {
+      try {
+        const ig = tfn.inductionGap({ concepts, rounds: mineRounds, probes });
+        if (ig.ok && (ig.exampleClaims.length || ig.gapAsked > 0)) {
+          teacherReportMd += '\n\n## 从"例子都对"到"所以成立"，中间那步靠什么（归纳鸿沟）\n' + ig.line + '\n';
+          if (ig.note) teacherReportMd += `〔${ig.note}〕\n`;
+        }
+      } catch (_) { /* 不影响主线 */ }
+    }
+
+    // ── 函数思想（续十）：延拓唯一（解析延拓恒等定理，已证）── 推广若成立，新旧域判据必须是同一个 ──
+    //   恒等定理：同一解析函数，延拓若存在则必唯一——新旧地盘取值不同的"两个延拓"不可能同时成立。
+    //   故"广义的X"若与旧判据冲突，不是延拓，是偷换概念。只照"判据是否被说清沿用"，不判推广对错（守 A2）。
+    if (Array.isArray(concepts) && concepts.length) {
+      try {
+        const ct = tfn.continuation({ concepts, rounds: mineRounds, probes });
+        if (ct.ok && (ct.extendTalks.length || ct.extendAsked > 0)) {
+          teacherReportMd += '\n\n## 你说"广义的X／推广"时，判据说清了吗（延拓唯一）\n' + ct.line + '\n';
+          if (ct.note) teacherReportMd += `〔${ct.note}〕\n`;
+        }
+      } catch (_) { /* 不影响主线 */ }
+    }
+
+    // ── 认知收敛判据：保号性(局部) + 去心邻域 + Heine(全局) 合成 ──
+    //   你从不同方法/角度讲的，最终是否收同一个理解（极限）= 认知收敛。
+    //   局部=保号性(signPreservation.notPreserved 空)；全局=Heine 可观测版(各探测角度
+    //   回答序列收同一概念签名集)；收敛核=greatestFixedPoint(末尾 K 轮持续在场的概念)。
+    //   去心邻域=只认证趋近稳定，从不声称你"踩上"洞察点。不评分（守 A2）。
+    if (Array.isArray(concepts) && concepts.length && Array.isArray(mineRounds) && mineRounds.length >= 2) {
+      try {
+        const ccRes = cc.cognitiveConvergence({ concepts, rounds: mineRounds, probes });
+        if (ccRes.ok) {
+          teacherReportMd += '\n\n## 你的理解，收敛了吗（认知收敛判据）\n' + ccRes.line + '\n';
+          if (ccRes.note) teacherReportMd += `〔${ccRes.note}〕\n`;
+        } else if (ccRes.verdict === 'unknown') {
+          teacherReportMd += '\n\n## 你的理解，收敛了吗（认知收敛判据）\n' + ccRes.line + '\n';
+        }
+      } catch (_) { /* 不影响主线 */ }
+    }
+
+    // ── 函数思想（续三）：三种表示互校 —— 解析式 / 图像 / 表格 ──
+    //   函数独有（映射不强调三种表示）。缺"表格"这个仲裁者时，定义与例子一旦冲突
+    //   （Vinner & Dreyfus：意象 ≠ 定义）就没有能裁决的东西。只在【真的缺】时出声。
+    try {
+      const rep = tfn.representations({
+        definitionText: lessonText || '',
+        rounds: mineRounds,
+        conflict: defExampleConflict,
+      });
+      if (rep.ok && rep.missing.length) {
+        teacherReportMd += '\n\n## 同一个东西，你用了几种表示（解析式/图像/表格）\n' + rep.line + '\n';
+        if (rep.note) teacherReportMd += `〔${rep.note}〕\n`;
+      }
+    } catch (_) { /* 不影响主线 */ }
+
+    // —— 作品：学生（镜子）共同的《课堂纪要》落盘 ——
     let minutes = { md: '', by: '', path: '', error: '' };
     let teacherGainFile = '';
     let worldPath = '';
+    // —— 合规：AI 生成内容标识（网信办等四部门《人工智能生成合成内容标识办法》2025-09-01 施行）——
+    //   导出文件带两层标识：首行可见的显式标注 + HTML 注释式隐式标识，删改其一即违规。
+    const mark = (id, what) => `> ⚠️ 本文含 AI 生成内容（AI 学生由大模型扮演）｜生成方：广州红尘灵境｜内容编号：${id}\n`
+      + `<!-- 隐式标识：内容属性=人工智能生成合成；服务提供者=广州红尘灵境；内容编号=${id}；生成内容=${what}；依据=人工智能生成合成内容标识办法(2025-09-01施行) -->\n\n`;
+
     try {
       const m = await buildMinutes();
       const dir = path.join(__dirname, 'sessions');
@@ -799,6 +1671,40 @@ function createSession(lesson, { maxRounds = 4, world } = {}) {
       teacherGainFile = path.join(dir, `${base}-我的收获.md`);
       fs.writeFileSync(teacherGainFile, mark(base, '我的收获（教中学反馈）') + teacherReportMd, 'utf-8');
       onLog(`《我的收获》（教中学反馈）已写出 → ${teacherGainFile}`);
+      // 《我的收获》图表版：图文同步的 HTML（认知收敛/保号性/映射网/伽罗瓦盲区），据本课真实数据生成
+      try {
+        const htmlFile = path.join(dir, `${base}-我的收获.html`);
+        fs.writeFileSync(htmlFile, rd.renderHtmlReport({
+          title: lessonTitle, teacherReportMd,
+          result: { concepts, probes, rounds, mineRounds },
+        }), 'utf-8');
+        onLog(`《我的收获》（图表版）已写出 → ${htmlFile}`);
+      } catch (he) { onLog(`《我的收获》图表版生成失败（不阻塞课堂）：${String((he && he.message) || he)}`); }
+      // 分享卡：把这一课变成一件**可以带走、可以发出去**的东西。
+      // 为什么要这步（产品层，不是排版层）：要求学习者"对着 AI 暴露无知"成本高到多数人放弃
+      // （Khanmigo 两年 RCT：中位学生只在约 1/3 练习日发消息，仅 14.5% 的消息含真正推理）。
+      // 所以给一个"有回报的出口"：讲完带走一张图 + 一个问题。卡上只有计数没有分数，守 A2。
+      try {
+        const cardFile = path.join(dir, `${base}-今天那面镜子.html`);
+        fs.writeFileSync(cardFile, sc.renderShareCardHtml({
+          lessonTitle,
+          result: { concepts, probes, rounds, mineRounds, uncovered: (gains && gains.uncovered) || [] },
+          date: new Date().toISOString().slice(0, 10),
+          filename: `${base}-今天那面镜子.svg`,
+        }), 'utf-8');
+        onLog(`《今天那面镜子》（分享卡，可直接保存/转发）已写出 → ${cardFile}`);
+      } catch (ce) { onLog(`分享卡生成失败（不阻塞课堂）：${String((ce && ce.message) || ce)}`); }
+      // 带走的卡：把这一课的可观测事实落成结构化 JSON（/api/cards/* 与 public/cards.html 的数据源）。
+      // 只存观测（镜子问的/你说的/没讲到的），无评分字段，守 A2；失败不阻塞课堂，守 A4。
+      try {
+        const cardsFile = path.join(dir, `${base}-cards.json`);
+        fs.writeFileSync(cardsFile, JSON.stringify({
+          lessonTitle,
+          date: new Date().toISOString().slice(0, 10),
+          result: { concepts, probes, rounds, mineRounds, uncovered: (gains && gains.uncovered) || [] },
+        }, null, 2), 'utf-8');
+        onLog(`「带走的卡」数据已写出 → ${cardsFile}`);
+      } catch (ce) { onLog(`「带走的卡」数据写出失败（不阻塞课堂）：${String((ce && ce.message) || ce)}`); }
       // 世界对象本身持久化（R-M2 修复：world.save 原语已落，此处接入会话生命周期）
       worldPath = path.join(dir, `${base}-world.json`);
       try { w.save(worldPath); onLog(`世界状态已持久化 → ${worldPath}（T=${w.T}）`); }
@@ -860,7 +1766,7 @@ function createSession(lesson, { maxRounds = 4, world } = {}) {
     const result = {
       lessonTitle, lessonText, concepts, difficulties,
       students: students.map((s) => ({ name: s.name, trait: s.trait, alpha: s.alpha, voice: s.voice, catch: s.catch, mis: s.mis, probeType: s.probeType })),
-      rounds, lessons, notes, artifacts: lessons + notes,
+      rounds, mineRounds, lessons, notes, artifacts: lessons + notes,
       worldPath, worldT: w.T,
       coverage: gains.coverage, uncovered: gains.uncovered,
       conceptEntropy: gains.conceptEntropy, conceptEntropyMax: gains.conceptEntropyMax,
@@ -911,7 +1817,13 @@ function createSession(lesson, { maxRounds = 4, world } = {}) {
       if (round >= maxRounds) { await finalize(onEvent, onLog); return { done: true }; }
       return playRound((text || '').trim(), onEvent, onLog);
     },
-    finish(onEvent, onLog) { return done ? { done: true } : finalize(onEvent, onLog); },
+    // 收尾并返回 result。
+    // ⚠️ 停时判据可能已经替我们 finalize 过一次（done=true 已有 result），此时必须把这个 result **交回去**——
+    //   否则调用方（测试 / 3D 页面）拿到的会是 `{done:true}`，课堂纪要、gains、verdictCounts 全部丢失。
+    finish(onEvent, onLog) {
+      if (done && _result) return _result;              // 已由停时收尾：交回已有 result，不重跑 finalize
+      return done ? { done: true } : finalize(onEvent, onLog);
+    },
   };
 }
 
@@ -949,4 +1861,7 @@ if (require.main === module) {
 module.exports = {
   createSession, runClassroom, parseLesson, orChat, sfChat, oneCall, cleanSay, pickChineseLine, parseTurn, takeSay,
   fallbackSay, PERSONALITIES, studentTurn, MODEL, MODEL_CHAIN, llmStatus, llmUsable, markDead,
+  probeKind, PROBE_ORDER, conceptCoverage,
+  // 体验节奏（用户拍板：产品让人获得体验，不是让机器人采集信息）
+  reflectTurn, BEAT, BEAT_TEXT, beatFor,
 };

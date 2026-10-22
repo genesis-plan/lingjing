@@ -185,8 +185,27 @@ function teachingRelation(world, teacherId, studentIds) {
 function quotable(s, max) {
   const cap = max || 20;
   let t = String(s == null ? '' : s).replace(/[「」“”"]/g, '').replace(/\s+/g, ' ').trim();
-  if (t.length > cap) t = t.slice(0, cap).replace(/[，,、；;：:。]+$/, '') + '…';
-  return t || '这个说法';
+  if (t.length <= cap) return t || '这个说法';
+  let cut = t.slice(0, cap);
+  // 括号没配平就退回上一个"（"——"…变成糖（储存…"这种半截括号看着像 bug
+  const openN = (cut.match(/[（(【]/g) || []).length;
+  const closeN = (cut.match(/[）)】]/g) || []).length;
+  if (openN > closeN) {
+    const li = Math.max(cut.lastIndexOf('（'), cut.lastIndexOf('('), cut.lastIndexOf('【'));
+    if (li > 0) cut = cut.slice(0, li);
+  }
+  // 已配平的"插入语"（"变成糖（储存能量）和氧"）连着一起让位 → "变成糖（储存能量）"，
+  //   不然会切出"…和氧…"这种半个词的引用。
+  const li2 = cut.lastIndexOf('）');
+  if (li2 > 0 && li2 < cut.length - 1) cut = cut.slice(0, li2 + 1);
+  // 优先断在标点处（硬切会碎掉一个词，"…和氧…"读着像断了气）；断在完整句子上就不加省略号
+  const marks = cut.match(/[，,、；;：:。！？!?]/g);
+  if (marks) {
+    const last = marks[marks.length - 1];
+    const idx = cut.lastIndexOf(last);
+    if (idx >= Math.floor(cap * 0.6)) return cut.slice(0, idx) || cut;
+  }
+  return cut + '…';
 }
 const MISCONCEPTION_TPL = [
   (a) => `以前听过「${a}」，但一直没当真`,
@@ -293,6 +312,22 @@ const PROBE_TYPES = [
   // 2026-09-18 加：薄教案（口号式空话）专用。镜子把先生原话**原样举起来**逼落地——
   // 问"这到底什么意思／拿件具体的事说明白"，而不是装作有现成概念可探。
   { key: 'land',      label: '落地',   hint: '把你听到的话原样举起来：这到底什么意思？拿一件具体的事说明白' },
+  // 2026-09-28 加：保号性（sign preservation）。你给的方向/符号判断，在邻近情形里还保号吗？逼"翻号反例"。
+  { key: 'sign',      label: '保号',   hint: '你这句话朝一个方向（对/错、必然/偶然、强/弱），在稍微不一样的情形里还成立吗？能不能举翻号的例子？' },
+  // 2026-09-28 加：阶比较（order comparison）。你做的"谁比谁高/低阶、等价、可忽略"判断，锚定极限过程了吗？逼"换趋近方向会不会反过来 / 等价是不是就等于它"。
+  { key: 'order',     label: '阶比',   hint: '你说 X 比 Y 高阶（或可以忽略 Y），这是在朝哪个方向趋近于什么的时候才成立的？换个趋近方向，这个大小关系会反过来吗？等价是不是就等于它？' },
+  // 2026-09-28 加：极限运算法则前提（law premise）。你做极限运算时，先确认"各子极限存在且有限、分母≠0、连续点、根下符号"了吗？逼"未定式识别/缺前提仍套公式"。
+  { key: 'law',      label: '前提',   hint: '你这处代入/拆/套四则求极限，各子极限是不是都存在且有限？分母极限是不是 ≠0？是不是踩到了未定式（0/0、∞/∞、∞−∞…）？' },
+  // 2026-09-28 加：夹逼准则（squeeze / 极限存在准则Ⅰ）。你给的范围断言三个条件齐了吗？逼"另一边呢 / 两边是不是落到同一个值 / 在哪个去心邻域内处处成立"。
+  { key: 'squeeze',  label: '夹逼',   hint: '你说它不超过某个值（或至少是某个值）——另一边呢？这两个界是不是趋近到同一个值？这个范围在什么样的邻近范围里一直成立？' },
+  // 2026-09-28 加：柯西极限存在准则（Cauchy / 极限存在准则Ⅱ）。唯一一条不预设终点的判据——不看目标，只看你和上一轮的自己差得越来越小了吗。
+  { key: 'cauchy',   label: '柯西',   hint: '你这一轮的讲法，和上一轮相比差在哪？差的部分是不是比上一次更小了——还是换了方向在原地打转？' },
+  // 2026-09-29 加：归纳鸿沟（黎曼已证事实的教学面）。例子支撑的是信心，不是结构——
+  // 黎曼猜想的零点已数以万亿计逐个验证、无一反例，它至今仍是猜想。"我验了 N 个都对"填不上"例子 → 全体"那道缝。
+  { key: 'gap',      label: '鸿沟',   hint: '你验过的例子都成立——可从"这些例子都对"跳到"所以它成立"，中间那一步是靠什么保证的？' },
+  // 2026-09-29 加：延拓唯一（解析延拓恒等定理，已证）。说"广义的X/推广"时，新旧地盘的判据是不是同一个——
+  // 延拓若存在必唯一；判据没说清沿用，可能不是推广，是偷换概念。
+  { key: 'extend',   label: '延拓',   hint: '你说的"广义的X／推广到更一般的情形"——新地盘上沿用的是哪条判据？它和原来那条是同一个吗？' },
 ];
 const PROBE_LABELS = PROBE_TYPES.map((p) => p.label);
 const PROBE_RE = [
@@ -316,7 +351,7 @@ function probeLabel(key) {
 }
 // 本课探测构成：**计数**，不是分数。回答"这一课，学生把你往哪些方向逼了"
 function probeCounts(probes) {
-  const out = { counter: 0, bound: 0, example: 0, distinct: 0, mechanism: 0, apply: 0, land: 0, unknown: 0 };
+  const out = { counter: 0, bound: 0, example: 0, distinct: 0, mechanism: 0, apply: 0, land: 0, order: 0, law: 0, squeeze: 0, cauchy: 0, gap: 0, extend: 0, unknown: 0 };
   for (const p of probes || []) {
     const k = p && p.type;
     if (k && out[k] != null) out[k]++; else out.unknown++;
@@ -658,7 +693,8 @@ function teacherReport(diag, ctx) {
   }
   L.push('');
   L.push(`### 二、学生问到的地方，逐条摆给你（答到了没有，你自己判）`);
-  L.push('这一课五个学生一共抛出 **' + diag.probeTotal + '** 枚探测'
+  const _n = (ctx && ctx.studentCount) || 1;
+  L.push('这一课' + (_n === 1 ? '这面镜子' : _n + ' 名学生') + '一共抛出 **' + diag.probeTotal + '** 枚探测'
     + (diag.probeLine ? `（${diag.probeLine}）` : '') + '，'
     + `其中 **${diag.answered}** 枚你给了回答，**${diag.openCount}** 枚你没回。`);
   if (diag.pairs.length) {

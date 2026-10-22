@@ -11,6 +11,7 @@ const { createSession, runClassroom, parseLesson } = require('./teacher.js');
 const { World } = require('./world.js');
 const { getStrangerId, recordVisit } = require('./retention.js'); // R-A1 身份 + R1 留存埋点
 const llm = require('./llm.js'); // 硅基流动按功能组合（对话/推理/翻译/配图/语音/OCR）
+const cardsRoutes = require('./cards-routes.js'); // 带走的卡 API（镜像卡/盲区账本/会回来的卡）
 
 const PORT = process.env.PORT || 8080;
 
@@ -157,6 +158,7 @@ function serveStatic(req, res) {
   let urlPath = decodeURIComponent(req.url.split('?')[0]);
   // 2026-09-18 用户指示：课室背景要用「有窗户、有阳光照进来、有煤油灯」的战争年代照片课室，
   // 3D 程序化课室（空棕色盒子、学生被课桌挡住只剩头）"以后不要用" → 根路径回到照片课室。
+// ⚠️ 3D 课室已于 2026-10-19 彻底删除（用户原话"把那个3D课室彻底删掉啊"），根路径只保留照片课室。
   if (urlPath === '/') urlPath = '/classroom.html';
   // 防目录穿越：规范化后必须仍在 public/ 内
   const filePath = path.join(__dirname, 'public', path.normalize(urlPath));
@@ -417,6 +419,12 @@ const server = http.createServer((req, res) => {
       res.end(JSON.stringify({ ok: !!out, model: llm.sfModel('asr'), text: out }));
     });
     req.on('error', () => {});
+    return;
+  }
+
+  // 带走的卡 API（GET/POST /api/cards/*；自带软限流与防穿越；非卡片路径返回 false，不影响既有路由）
+  if (cardsRoutes.isCards(req.url)) {
+    cardsRoutes.handle(req, res).catch((e) => { console.error('[cards]', e && e.message); });
     return;
   }
 
