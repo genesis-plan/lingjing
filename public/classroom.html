@@ -4,6 +4,15 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>灵境·课室 — 一进来就在教室里</title>
+<meta name="theme-color" content="#26215C" />
+<link rel="manifest" href="/manifest.json" />
+<link rel="icon" href="/icons/icon-192.png" sizes="192x192" />
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="灵境课室" />
+<meta name="api-base" content=""> <!-- 海外跨域部署时填后端地址，如 https://hongchenlingjing.com；留空=同源（默认） -->
 <style>
   /* ===================================================================
      灵境·课室（图片实景版）
@@ -87,8 +96,84 @@
     border-radius:20px; padding:4px 11px; pointer-events:none; max-width:min(280px,34vw);
     white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 
+  /* ---------- 合规：AI 身份显著提示 ----------
+     ⚠️ 2026-10-19 补：根路径（/）这张民国照片课室**原来没有**这条提示，
+        而它才是用户默认打开的页面 —— 合规（《人工智能拟人化互动服务管理暂行办法》
+        要求显著提示"正在与 AI 而非自然人交互"）不能漏在次要页面上。
+        常驻小字，不弹窗、不挡人——守住"一进来就在教室里"这条体验铁律。 */
+  #aiNote{ position:absolute; top:52px; right:16px; max-width:min(300px,38vw); font-size:11px; line-height:1.6;
+    color:rgba(242,231,207,.72); background:rgba(20,14,8,.74); border:1px solid rgba(255,235,190,.16);
+    border-radius:9px; padding:7px 10px; pointer-events:none; }
+  #aiNote b{ color:#f2e7cf; }
+  /* 合规链接必须能点：父容器是 pointer-events:none（不挡课堂），
+     但链接本身要恢复点击，否则「AI 内容标识规范 / 隐私政策」是死链。 */
+  #aiNote a{ color:var(--gold); pointer-events:auto; }
+
+  /* ---------- 挑战模式（2026-10-19）：课室与学生一个都不改，只加一层判定 ---------- */
+  #gamehud{ position:absolute; top:74px; left:16px; max-width:min(520px,62vw); display:none;
+    font-size:12px; line-height:1.65; color:#e8d9b5; background:rgba(20,14,8,.84);
+    border:1px solid rgba(216,180,106,.42); border-radius:9px; padding:7px 12px; pointer-events:none; }
+  #gamehud.on{ display:block; }
+  #gamehud .gname{ color:var(--gold); font-weight:700; letter-spacing:1px; }
+  #gamehud .gpat i{ font-style:normal; }
+  #gamehud .gpat .on{ color:#9fd8a8; } #gamehud .gpat .off{ color:#c9705c; }
+  #gamehud .gres.pass{ color:#9fd8a8; } #gamehud .gres.fail{ color:#e2917c; }
+  #gameover{ position:fixed; inset:0; display:none; align-items:center; justify-content:center; z-index:60;
+    background:rgba(13,9,6,.86); }
+  #gameover.on{ display:flex; }
+  #gameover .gbox{ max-width:520px; width:calc(100% - 32px); background:#1c1410;
+    border:1px solid rgba(216,180,106,.5); border-radius:14px; padding:20px 18px; color:var(--ink); }
+  #gameover h3.kai{ margin:0 0 4px; font-size:20px; letter-spacing:3px; color:#f6e6bd; }
+  #gameover .ggrade{ font-size:28px; color:var(--gold); letter-spacing:4px; margin:4px 0 10px; }
+  #gameover .gbody{ font-size:13px; line-height:1.75; color:#d8c8a4; }
+  #gameover .gbody b{ color:#f6e6bd; }
+  #gameover .grow{ display:flex; gap:8px; margin-top:14px; flex-wrap:wrap; }
+  #gameover button{ appearance:none; border:1px solid var(--gold); background:var(--gold); color:#1b1006;
+    border-radius:9px; padding:9px 14px; font-size:14px; cursor:pointer; }
+  #gameover button.ghost{ background:transparent; color:var(--gold); }
+
+  /* ---------- 游戏入口 CTA（2026-10-19 改版：把界面做成游戏，入口提到醒目位置） ---------- */
+  #gameCta{ display:none; }
+  #gameCta.on{ display:flex; }
+  #gameCta{ position:absolute; left:50%; bottom:84px; transform:translateX(-50%); z-index:30;
+    align-items:center; gap:10px; max-width:min(940px,94vw);
+    background:linear-gradient(180deg, rgba(74,52,24,.97), rgba(40,28,13,.98));
+    border:1px solid rgba(216,180,106,.55); border-radius:13px; padding:11px 14px;
+    box-shadow:0 14px 34px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,225,170,.18); }
+  #gameCta .gicon{ font-size:24px; line-height:1; }
+  #gameCta .gtxt{ font-size:13px; line-height:1.5; color:#f0e2c4; }
+  #gameCta .gtxt b{ color:var(--gold); letter-spacing:1px; }
+  #gameCta .gbtn{ appearance:none; border:0; border-radius:10px; padding:10px 18px; font-size:15px; font-weight:700;
+    background:var(--gold); color:#1b1006; cursor:pointer; white-space:nowrap; }
+  #gameCta .gbtn.ghost{ background:transparent; color:var(--gold); border:1px solid rgba(216,180,106,.5); }
+
+  /* ---------- 游戏开场页（点「开始游戏」后出现，先把规则讲清楚） ---------- */
+  #gameIntro{ position:fixed; inset:0; display:none; align-items:center; justify-content:center; z-index:70;
+    background:radial-gradient(120% 120% at 50% 18%, rgba(40,28,13,.92), rgba(10,7,4,.95)); }
+  #gameIntro.on{ display:flex; }
+  #gameIntro .ibox{ max-width:560px; width:calc(100% - 32px); background:#1c1410;
+    border:1px solid rgba(216,180,106,.5); border-radius:16px; padding:26px 24px; color:var(--ink);
+    box-shadow:0 24px 64px rgba(0,0,0,.7); }
+  #gameIntro h2.kai{ margin:0; font-size:25px; letter-spacing:3px; color:#f6e6bd; text-align:center; }
+  #gameIntro .isub{ margin:8px 0 16px; font-size:13.5px; line-height:1.7; color:#cdbd98; text-align:center; }
+  #gameIntro .irules{ list-style:none; margin:0 0 6px; padding:0; }
+  #gameIntro .irules li{ position:relative; padding:9px 12px 9px 38px; margin:0 0 8px; font-size:13.5px; line-height:1.65;
+    color:#e6d7b4; background:rgba(216,180,106,.07); border:1px solid rgba(216,180,106,.18); border-radius:10px; }
+  #gameIntro .irules li b{ color:var(--gold); }
+  #gameIntro .irules .num{ position:absolute; left:10px; top:9px; width:22px; height:22px; border-radius:50%;
+    background:var(--gold); color:#1b1006; font-size:13px; font-weight:700; display:flex; align-items:center; justify-content:center; }
+  #gameIntro .irow{ display:flex; gap:10px; margin-top:16px; flex-wrap:wrap; }
+  #gameIntro .irow .gbtn{ flex:1; min-width:140px; appearance:none; border:0; border-radius:11px; padding:13px 16px;
+    font-size:16px; font-weight:700; background:var(--gold); color:#1b1006; cursor:pointer; }
+  #gameIntro .irow .gbtn.ghost{ background:transparent; color:var(--gold); border:1px solid rgba(216,180,106,.5); }
+  #gameIntro .inote{ margin-top:12px; font-size:11.5px; color:#9c8c6c; text-align:center; line-height:1.6; }
+  #gameIntro .isupport{ margin-top:8px; font-size:11.5px; color:#8a7a5c; text-align:center; line-height:1.6; }
+  #gameIntro .isupport a{ color:var(--gold); }
+
   /* ---------- 底部讲台条（就是讲台，不是对话框） ---------- */
   #podium{ position:absolute; left:50%; bottom:14px; transform:translateX(-50%); width:min(940px,94vw); }
+  /* 「学生在想」：讲台条留着但描边变虚 = 可写、还没发出去 */
+  #podium.waiting .plank{ border-style:dashed; border-color:rgba(216,180,106,.22); }
   #podium .plank{ display:flex; gap:8px; align-items:center; flex-wrap:wrap;
     background:linear-gradient(180deg, rgba(46,33,19,.96), rgba(24,17,9,.97));
     border:1px solid rgba(216,180,106,.35); border-radius:13px; padding:9px 11px;
@@ -212,6 +297,7 @@ addEventListener('unhandledrejection',function(e){var d=document.getElementById(
   <div class="sub kai" id="boardSub">你站在讲台上 · 1 名学生（镜子）已在座，等你说第一句话</div>
 </div>
 <div id="status">正在把学生请进教室…</div>
+<div id="aiNote"><b>你正在与 AI 交互。</b>这些学生由人工智能模拟，不是真人；课后的纪要、卡片与总结由算法根据课堂实录生成，仅供回顾参考，不能替代真实的老师与同学。｜<a href="/terms.html">AI 内容标识规范</a> · <a href="/privacy.html">隐私政策</a> · <a href="https://hongchenlingjing.com/sponsor.html" target="_blank" rel="noopener">支持这个项目</a></div>
 <div id="mode"></div>
 
 <div id="tsay"><span class="lbl kai">你：</span><span id="tsayText"></span></div>
@@ -230,6 +316,45 @@ addEventListener('unhandledrejection',function(e){var d=document.getElementById(
       <a data-demo="手机摄影::优先用自然光，逆光拍人要让脸转向光源；构图先找线条，再用三分法把主体放在交点上。别用数码变焦，走近一点。">手机摄影</a>
       <a data-demo="为什么天是蓝的::阳光里有各种颜色，蓝光波长短，被空气分子散射得更厉害，所以从各个方向都进到你眼里；傍晚阳光要穿过更厚的空气，蓝光散没了，剩下红橙。">天为什么蓝</a>
     </span>
+  </div>
+</div>
+
+<!-- 游戏入口：把这间民国课室当成游戏玩（2026-10-19 改版） -->
+<div id="gameCta">
+  <span class="gicon">🎮</span>
+  <span class="gtxt">想把<b>一件事讲清</b>给别人听？把这间课室当游戏玩——<b>讲不清，就走不出去</b>。</span>
+  <button class="gbtn" id="gameOpen">开始游戏</button>
+  <button class="gbtn ghost" id="gameSkip">只是想上课</button>
+</div>
+
+<div id="gameIntro">
+  <div class="ibox">
+    <h2 class="kai">讲清一件事，才能走出这间课室</h2>
+    <div class="isub">这是一间民国课室。你刚坐下，三个学生就围了过来——他们各有各的问法，专挑你讲不清的地方下手。</div>
+    <ul class="irules">
+      <li><span class="num">1</span><b>第 1–3 关：</b>学生一句一句追着问，每一关要一种讲法——<b>具体</b>的事、<b>边界</b>条件、说<b>人话</b>。</li>
+      <li><span class="num">2</span><b>讲到位</b> → 过一关；<b>讲不到</b> → 耐心 −1（一共 3 点）。</li>
+      <li><span class="num">3</span><b>三关全过</b> → 你走出课室；<b>耐心耗尽</b> → 被留堂，这堂课先上完。</li>
+    </ul>
+    <div class="irow">
+      <button class="gbtn" id="gameStart">开始游戏</button>
+      <button class="gbtn ghost" id="gameCancel">只是想上课</button>
+    </div>
+    <div class="inote">学生由 AI 模拟，不是真人；判定只看「这一关要的讲法给到没有」，不评你讲得好不好。讲得好不好，课后那份对照替你说。</div>
+    <div class="isupport">喜欢这间课室？<a href="https://hongchenlingjing.com/sponsor.html" target="_blank" rel="noopener">支持我们</a>——灵境、灵数、灵脑三件作品都免费，赞助只用来维持服务器与模型。</div>
+  </div>
+</div>
+
+<div id="gamehud"></div>
+<div id="gameover">
+  <div class="gbox">
+    <h3 class="kai" id="goTitle">挑战结算</h3>
+    <div class="ggrade" id="goGrade">—</div>
+    <div class="gbody" id="goBody"></div>
+    <div class="grow">
+      <button id="goAgain">再玩一局</button>
+      <button id="goClose" class="ghost">看看课堂纪要</button>
+    </div>
   </div>
 </div>
 
@@ -265,6 +390,9 @@ addEventListener('unhandledrejection',function(e){var d=document.getElementById(
 <div id="jserr"></div>
 
 <script type="module">
+import { judge, wantOf } from './judge.js';   // 挑战模式的判定引擎（纯确定性，无模型、无网）
+// 后端地址可配置（海外跨域部署时由 <meta name="api-base"> 注入；留空=同源，国内/本地不变）
+const API_BASE = (document.querySelector('meta[name="api-base"]')?.content || '').replace(/\/+$/, '');
 // ===== 场景常量：底图尺寸与每个学生的位置（都用"底图归一化坐标"，再换算成像素）=====
 const IMG = { w: 1600, h: 1066 };
 const FG_Y = 0.585;   // 前景遮挡层在底图中的起始比例（最前排课桌的后沿；对齐照片里的桌沿，避免出现一道假横线）
@@ -387,6 +515,11 @@ function bell(){
 // phase 同时写进 #stage 的 data-phase / data-round，供自动化测试读取
 // （测试绝不该去猜界面文案 —— 文案是给人看的，随时会改）
 let sessionId = null, phase = 'idle', finishing = false, lastWork = null, lastGainMd = '', llmInfo = null;
+// ⚠️ 2026-10-20：学生还在想（模型慢/网络慢）时点发送，这一手以前会被**静默吞掉**——
+//    用户写了答案、点了按钮，什么都没发生，还以为产品坏了。改成排队：先存着，
+//    等学生问完（round_end）自动发出去，并全程有文字说明，不让任何一次输入消失。
+let pendingSend = '';
+let sendSeq = 0;        // 回话序号令牌：只有最新那条回话能改界面状态（见 tellStudents）
 const transcript = [];
 const sayText = $('sayText');
 function setPhase(p){ phase = p; stage.dataset.phase = p; }
@@ -395,19 +528,31 @@ function setBar(mode){
   if (mode === 'hide'){ $('podium').style.display = 'none'; return; }
   $('podium').style.display = '';
   $('quick').style.display = (mode === 'idle') ? 'flex' : 'none';
-  $('skipBtn').style.display = (mode === 'idle') ? 'none' : '';
+  $('skipBtn').style.display = (mode === 'idle' || mode === 'wait') ? 'none' : '';
   if (mode === 'idle'){
     $('askWho').textContent = '讲台';
     sayText.placeholder = '今天你想讲什么？把你要教的东西说出来…（回车＝开始上课）';
     $('sendBtn').textContent = '开始上课';
+  } else if (mode === 'wait'){
+    // 「学生在想」：讲台条留在原位、输入框可写（模型慢时实测可达 30 秒，不能把人锁在门外）
+    $('askWho').textContent = '你：';
+    sayText.placeholder = '学生还在想…你可以先写下来，他们问完就自动发出去';
+    $('sendBtn').textContent = '排好队';
   } else {
     $('askWho').textContent = '你：';
     sayText.placeholder = '学生问完了 · 你说两句（回答／追问／接着讲；留空＝跳过，让他们自己再想想）';
     $('sendBtn').textContent = '回答';
   }
-  sayText.value = '';
+  if (mode !== 'wait') sayText.value = '';   // 等待态不清空：用户正在写的东西不能被抹掉
 }
-function setBusy(b){ $('sendBtn').disabled = b; sayText.disabled = b; }
+function setBusy(b){
+  // ⚠️ 2026-10-20：原来这里把输入框与发送按钮**禁用**。模型慢的时候（实测首轮可达 30 秒）
+  //    用户被锁在门外：想写答案写不了，点了发送也没反应（按钮 disabled 根本不触发 click）。
+  //    现在：输入框始终可写、发送按钮始终可点；「学生在想」时点发送＝排好队，问完自动发。
+  sendBtn.disabled = false;
+  sayText.disabled = false;
+  $('podium').classList.toggle('waiting', !!b);
+}
 
 // ---- 《课堂纪要》Markdown 渲染（自写极简，避免引第三方库） ----
 function mdToHtml(md){
@@ -460,7 +605,7 @@ async function refreshMode(){
   // 已经是终态（真通了 / 明确不可用）就不用再问
   if (llmInfo && (llmInfo.state === 'verified' || llmInfo.state === 'no-key' || llmInfo.state === 'circuit-open')) return;
   modeRefreshing = true;
-  try{ const r = await (await fetch('/api/roster')).json(); setModeBadge(r && r.llm); }catch(e){}
+  try{ const r = await (await fetch(API_BASE + '/api/roster', { credentials: 'include' })).json(); setModeBadge(r && r.llm); }catch(e){}
   finally{ modeRefreshing = false; }
 }
 
@@ -838,9 +983,9 @@ function handleEvent(ev){
     CAST.forEach((c) => { think(c.name, false); });
     if (ev.teacherReply) teacherSay(ev.teacherReply);
     stage.dataset.round = String(ev.round || '');
-    // LLM 在跑的时候讲台条是隐藏的，这里给个明确反馈，免得老师以为卡住了
-    $('status').textContent = '学生们在交头接耳…';
-    setBar('hide');
+    // LLM 在跑的时候讲台条留在原位（输入框可写），只给一句话说明，免得老师以为卡住了
+    $('status').textContent = '学生们在交头接耳…（你可以先写答案，他们问完就自动发出去）';
+    setBar('wait');
     return;
   }
   // （understand 事件已删除：它带的是学生自评理解度 R 的假数，服务端不再发；学生头顶不再有理解度进度条）
@@ -850,6 +995,7 @@ function handleEvent(ev){
     speak(ev.name, true); setTimeout(() => speak(ev.name, false), 1600);
     bubble(ev.name, ev.text);   // 只显示学生说的话；名字/前概念不露体验层
     transcript.push(ev.name + '：' + ev.text);
+    if (CH && CH.on) lastProbe = ev.probeType || lastProbe;   // 挑战模式：记下这一轮要什么讲法
     return;
   }
   if (ev.type === 'round_end'){
@@ -858,6 +1004,12 @@ function handleEvent(ev){
     if (ev.canContinue){
       $('status').textContent = '他们问完了 · 该你了';
       setPhase('reply'); setBar('reply'); setBusy(false); setTimeout(() => sayText.focus(), 80);
+      // 排队中的回话（学生在想的时候写下的）→ 现在自动发出去，不让任何一次输入消失
+      if (pendingSend){
+        const q = pendingSend; pendingSend = '';
+        sayText.value = '';
+        tellStudents(q);
+      }
     } else finishClass();
     return;
   }
@@ -867,6 +1019,7 @@ function handleEvent(ev){
     $('status').textContent = '下课了 · 他们已经把纪要写好';
     setBar('hide'); setBusy(false);
     renderWork(ev);
+    if (CH && CH.on) chFinish();        // 挑战模式：额外交给一张结算（不替换课后回顾）
     return;
   }
   if (ev.type === 'error'){
@@ -876,7 +1029,7 @@ function handleEvent(ev){
 }
 
 async function streamClass(url, body){
-  const resp = await fetch(url, { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(body) });
+  const resp = await fetch(API_BASE + url, { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(body), credentials: 'include' });
   if (!resp.ok || !resp.body) throw new Error('HTTP ' + resp.status);
   const reader = resp.body.getReader(); const dec = new TextDecoder(); let buf = '';
   for (;;){
@@ -890,22 +1043,106 @@ async function streamClass(url, body){
     }
   }
 }
+// ===== 挑战模式（2026-10-19）=====
+// 设计原则：**这间民国课室与这些学生一个都不改**。同一套场景、同一批学生、同一条 SSE 流。
+// 只多两件事：①每轮你回话时，用确定性判据看"这一关要的讲法给到没有"；②讲完给张结算。
+// 为什么不做新场景：课室本来就是"镜子逼你讲透"，另造场景等于把同一个东西做两遍。
+// 关卡规则：前 3 次回话＝3 关（关卡类型由学生的探测类型决定，你无从选择）；
+//          过 → 关卡 +1；不过 → 耐心 −1；耐心 3 点耗尽＝挑战失败。允许重开，不卡死人。
+const CH_MAX_STAGE = 3, CH_MAX_PAT = 3;
+let CH = null;          // 挑战状态（null＝普通课堂，完全不影响原流程）
+let lastProbe = 'land'; // 学生最近一轮的探测类型 → 决定这一关要什么讲法
+
+function chStart(){
+  CH = { on:true, goal:'', cleared:0, patience:CH_MAX_PAT, stage:0, log:[], last:'' };
+  $('gameCta').classList.remove('on');
+  $('gameIntro').classList.remove('on');
+  $('gamehud').classList.add('on');
+  $('boardSub').textContent = '游戏进行中 · 在这间课室里，把一件事讲到讲得清';
+  sayText.placeholder = '今天你要讲清的一件事是什么？说出来，他们会一句一句追着问…（回车＝开始游戏）';
+  $('sendBtn').textContent = '开始游戏';
+  $('quick').style.display = 'none';
+  chPaint();
+}
+function chPaint(){
+  if(!CH || !CH.on) return;
+  const w = wantOf(lastProbe);
+  const dots = Array.from({length:CH_MAX_PAT}, (_,i)=>
+    `<i class="${i<CH.patience?'on':'off'}">${i<CH.patience?'●':'○'}</i>`).join('');
+  const res = CH.last
+    ? (CH.last.ok ? `<span class="gres pass">过关 · ${CH.last.why}</span>` : `<span class="gres fail">没过关 · ${CH.last.why}</span>`)
+    : `<span class="gres">还没交手</span>`;
+  $('gamehud').innerHTML =
+    `<span class="gname">🎮 闯关</span> · 第 ${Math.min(CH.stage+1, CH_MAX_STAGE)}/${CH_MAX_STAGE} 关 · 通过 <b>${CH.cleared}</b> `
+    + `· 耐心 <span class="gpat">${dots}</span><br>这一关要：<b>${w.label}</b>　提示：${w.hint}<br>${res}`;
+}
+// 一手回话的判定（只在挑战模式里跑）
+function chJudge(text){
+  if(!CH || !CH.on) return;
+  if(CH.stage >= CH_MAX_STAGE){ chPaint(); return; }   // 最后一轮是收尾总结，不计关卡
+  const w = wantOf(lastProbe);
+  const r = judge(text, lastProbe);
+  CH.stage++;
+  CH.last = { ok:r.ok, why:r.why, want:w.label, said:String(text||'').slice(0,40) };
+  CH.log.push(CH.last);
+  if(r.ok) CH.cleared++;
+  else CH.patience--;
+  chPaint();
+  // 反馈只写在 HUD 上（不弹窗、不抢戏），状态条也跟着说人话
+  $('status').textContent = r.ok ? '这一关过了 · 接着讲'
+    : (CH.patience > 0 ? '这一关没过 · 再讲一次试试' : '耐心用完了 · 这堂课先上完');
+}
+function chFinish(){
+  if(!CH || !CH.on) return;
+  const pass = CH.cleared >= CH_MAX_STAGE;
+  const allOk = CH.log.filter(l=>l.ok).length === CH_MAX_STAGE;
+  const grade = pass ? (allOk ? '一次过 · 走出课室' : '走出课室') : '被留堂';
+  $('gameover').classList.add('on');
+  $('goTitle').textContent = pass ? '你走出这间课室了' : '你被留堂了';
+  $('goGrade').textContent = grade;
+  const goal = (CH.goal || '这件事').slice(0, 40);
+  const line = (l,i)=> `${i+1}. 要「${l.want}」→ ${l.ok?'<b>过关</b>':'<span style="color:#e2917c">没过关</span>'}（${l.why}）`;
+  $('goBody').innerHTML = pass
+    ? `你在这间民国课室里被追问了 ${CH.log.length} 手，通过 <b>${CH.cleared}</b> 关：<br>`
+      + CH.log.map(line).join('<br>')
+      + `<br><br>真正难的不是这三关——是明天讲给<b>同事 / 客户 / 学生</b>时，他们问的和他们一样。`
+    : `你通过了 <b>${CH.cleared}</b> / ${CH_MAX_STAGE} 关，耐心用完了，被留堂。<br>`
+      + CH.log.map(line).join('<br>')
+      + `<br><br>机器只判"这一关的讲法给到没有"，不判你讲得好不好——好不好，你自己看课后那份对照。`;
+  window.__CH_SUMMARY = { pass, cleared: CH.cleared, stage: CH_MAX_STAGE, patience: CH.patience, goal,
+    log: CH.log.map((l)=>({ want:l.want, ok:!!l.ok })) };
+}
+
 async function startClass(text){
   if (phase === 'busy' || !text) return;
-  setPhase('busy'); setBusy(true); $('err').style.display = 'none';
+  const my = ++sendSeq;    // 与 tellStudents 共用序号：排队的回话启动后，本条的 finally 不许改状态
+  $('gameCta').classList.remove('on');
+  $('gameIntro').classList.remove('on');
+  // 挑战模式：把这堂课的课题记成"你要讲清的那件事"（结算要回写它）
+  if (CH && CH.on && !CH.goal){ CH.goal = String(text).split('::')[0] || text; chPaint(); }
+  setPhase('busy'); setBusy(true); setBar('wait'); $('err').style.display = 'none';
   $('work').classList.remove('on'); $('quick').style.display = 'none';
   teacherSay(text); transcript.push('你：' + text);
-  try{ await streamClass('/api/class/start', { lesson: text }); }
+  try{ await streamClass('/api/class/start', { lesson: text }); } // 注意：streamClass 内部已拼 API_BASE
   catch(e){ showErr('出错了：' + (e.message || e)); }
-  finally{ setBusy(false); if (phase === 'busy') setPhase('idle'); }
+  finally{ if (my !== sendSeq) return; setBusy(false); if (phase === 'busy') setPhase('idle'); }
 }
 async function tellStudents(text){
   if (!sessionId || phase === 'busy') return;
-  setPhase('busy'); setBusy(true); setBar('hide');
+  // ⚠️ 序号令牌：排队自动发送时，新的 tellStudents 会在**上一条 SSE 还没收尾**时启动。
+  //    上一条的 finally 若无条件 setPhase('reply')，会把新一轮的 busy 状态抢掉（界面显示"该你了"
+  //    但学生还在想）。所以只有"我还是最新那一条"时才允许收尾改状态。
+  const my = ++sendSeq;
+  // 挑战模式：这一手先判，再发给学生（普通课堂完全不走这段；阶段上限由 chJudge 自己守）
+  if (CH && CH.on) chJudge(text);
+  setPhase('busy'); setBusy(true); setBar('wait');
   if (text){ transcript.push('你：' + text); teacherSay(text); }
   try{ await streamClass('/api/class/reply', { id: sessionId, text: text || '' }); }
   catch(e){ showErr('出错了：' + (e.message || e)); }
-  finally{ setBusy(false); if (phase === 'busy') setPhase('reply'); }
+  finally{
+    if (my !== sendSeq) return;      // 已有更新的回话在跑 → 不碰它的状态
+    setBusy(false); if (phase === 'busy') setPhase('reply');
+  }
 }
 function finishClass(){
   if (finishing) return; finishing = true;
@@ -929,7 +1166,15 @@ else {
 
 function onSend(){
   const t = sayText.value.trim();
-  if (phase === 'busy' || phase === 'done') return;
+  if (phase === 'done') return;
+  if (phase === 'busy'){
+    // 学生在想：这一手不丢，排好队等他们问完自动发（并明确告诉用户排队了）
+    if (t){
+      pendingSend = t;
+      $('status').textContent = '学生还在想…你这句已经排好队，等他们问完就发出去';
+    }
+    return;
+  }
   if (phase === 'idle'){ if (t) startClass(t); return; }
   tellStudents(t);
 }
@@ -940,6 +1185,18 @@ $('quick').addEventListener('click', (e) => {
   const a = e.target.closest('a[data-demo]'); if (!a || phase !== 'idle') return;
   const t = a.getAttribute('data-demo') || ''; sayText.value = t; startClass(t);
 });
+// 挑战模式入口（2026-10-19）：课室与学生都不变，只是多一层判定。不带 data-demo，故不会被上面那个处理器吃掉。
+// PWA：装到桌面后离线也能进教室（Service Worker 不缓存 /api/，课堂数据一律直连）
+if('serviceWorker' in navigator){
+  window.addEventListener('load', ()=>{ navigator.serviceWorker.register('/sw.js').catch(()=>{}); });
+}
+// 游戏入口（2026-10-19 改版：把界面做成游戏）：CTA → 开场页 → 开始
+$('gameOpen').addEventListener('click', () => { if (phase === 'idle') $('gameIntro').classList.add('on'); });
+$('gameStart').addEventListener('click', () => { if (phase === 'idle') chStart(); });
+$('gameCancel').addEventListener('click', () => { $('gameIntro').classList.remove('on'); }); // 返回 CTA（仍可再点开始游戏）
+$('gameSkip').addEventListener('click', () => { $('gameCta').classList.remove('on'); });      // 只是想上课：这一局不再提示游戏
+$('goAgain').onclick = () => location.reload();
+$('goClose').onclick = () => { $('gameover').classList.remove('on'); $('work').classList.add('on'); };
 $('again').onclick = () => location.reload();
 // 课堂数据抽屉：默认收起，点一下才展开
 $('dataBtn').onclick = () => {
@@ -978,7 +1235,7 @@ async function boot(){
   setBar('idle');
   setPhase('idle');
   try{
-    const r = await (await fetch('/api/roster')).json();
+    const r = await (await fetch(API_BASE + '/api/roster', { credentials: 'include' })).json();
     setModeBadge(r && r.llm);
     buildCast((r.students && r.students.length) ? r.students : FALLBACK_ROSTER);
     $('status').textContent = (r.students && r.students.length)
@@ -990,6 +1247,7 @@ async function boot(){
     $('mode').textContent = '名单读取失败（' + ((e && e.message) || e) + '）';
   }
   layout();
+  $('gameCta').classList.add('on');   // 游戏入口：人一进教室就摆在面前（普通上课点「只是想上课」即可关掉）
 }
 boot();
 // 字体/图片晚到会改变尺寸 → 再校一次版（不是循环，只在加载后触发）

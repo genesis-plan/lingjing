@@ -1,0 +1,36 @@
+{
+  "name": "灵境·课室 —— 一面照出你没讲透的镜子",
+  "short_name": "灵境课室",
+  "description": "你讲，AI 当学生逼你把话讲透。单面镜子式提问：反例、边界、正例、区分、机制、应用、落地七类探测，课后逐条对照你问了什么、你答了什么。判定权归人类，不给 AI 学生打分。",
+  "lang": "zh-CN",
+  "dir": "ltr",
+  "id": "/?source=pwa",
+  "start_url": "/?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait-primary",
+  "theme_color": "#26215C",
+  "background_color": "#1a1733",
+  "categories": ["education", "productivity"],
+  "prefer_related_applications": false,
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    {
+      "name": "开始上课",
+      "short_name": "开课",
+      "url": "/classroom.html?source=shortcut",
+      "description": "直接进入课室开一堂课"
+    },
+    {
+      "name": "技能卡片组",
+      "short_name": "卡片",
+      "url": "/cards.html?source=shortcut",
+      "description": "查看课后卡片与复习排期"
+    }
+  ]
+}

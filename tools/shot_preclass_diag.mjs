@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 
-const URL_ = process.env.LJ_URL || 'http://127.0.0.1:8080/classroom3d.html';
+const URL_ = process.env.LJ_URL || 'http://127.0.0.1:8080/';
 const OUT = process.env.LJ_OUT || path.join(os.tmpdir(), 'lj-diag');
 const PORT = 9231;
 const CAND = [process.env.LJ_EDGE, 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe'].filter(Boolean);

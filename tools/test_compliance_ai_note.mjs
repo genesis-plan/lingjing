@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 
-const URL_ = process.env.LJ_URL || 'http://127.0.0.1:8080/classroom3d.html';
+const URL_ = process.env.LJ_URL || 'http://127.0.0.1:8080/';
 const OUT = process.env.LJ_OUT || path.join(os.tmpdir(), 'lj-compliance');
 const PORT = Number(process.env.LJ_CDP_PORT) || 9225;
 const CAND = [
@@ -94,19 +94,25 @@ try {
   console.log('\n【3】它不挡人（体验铁律：一打开就是教室、绝不立挡板）');
   ok(box.pe === 'none' || box.pe2 === 'none', '不接收鼠标事件（点得到下面的东西）', `pe=${box.pe}`);
   // 讲台输入条默认 display:none，强制点亮后再测几何，否则"不重叠"是假绿
+  // ⚠️ 2026-10-19：3D 课室已删除，讲台条的 id 两页不同（3D=askbar / 民国=podium）——按存在性取，别写死。
   const clash = await evaluate(`(()=>{
     const n=document.getElementById('aiNote').getBoundingClientRect();
-    document.getElementById('askbar').classList.add('on');
+    const bar=document.getElementById('askbar')||document.getElementById('podium');
+    if(bar) bar.classList.add('on');
     const rs={};
-    for(const id of ['askbar','top']){
-      const e=document.getElementById(id); const r=e.getBoundingClientRect();
-      rs[id]=Math.max(0,Math.min(n.right,r.right)-Math.max(n.left,r.left))>0 &&
-             Math.max(0,Math.min(n.bottom,r.bottom)-Math.max(n.top,r.top))>0;
+    for(const [key,id] of [['askbar', bar?'data-bar':''],['top','top'],['board','board']]){
+      if(!id) { rs[key]=false; continue; }
+      const e = key==='askbar'?bar:document.getElementById(id);
+      if(!e) { rs[key]=false; continue; }   // 元素不存在（如民国页没有 #board）→ 不重叠
+      const r=e.getBoundingClientRect();
+      rs[key]=Math.max(0,Math.min(n.right,r.right)-Math.max(n.left,r.left))>0 &&
+              Math.max(0,Math.min(n.bottom,r.bottom)-Math.max(n.top,r.top))>0;
     }
-    document.getElementById('askbar').classList.remove('on');
+    if(bar) bar.classList.remove('on');
     return rs;})()`);
   ok(!clash.askbar, '与讲台输入条不重叠（上课时也挡不住你说话）');
   ok(!clash.top, '与顶部标题不重叠');
+  ok(!clash.board, '与黑板/课题牌不重叠');
   ok(!(await evaluate('!!document.getElementById("setup")')), '没有全屏挡板（不是弹窗式同意书）');
 
   console.log('\n【4】没有情感依赖诱导（合规红线）');

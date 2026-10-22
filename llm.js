@@ -150,7 +150,14 @@ async function sfChat(fn, system, user, opts = {}) {
   }
   // 硅基流动无 key / 返回空 → 国外免费模型兜底（仍全免费）
   if (!txt) txt = await orFreeChat(system, user, opts);
-  if (txt) llmVerified = true;
+  if (txt) {
+    llmVerified = true;
+    // ⚠️ 诚实记账（2026-10-20）：课堂实际走的是「硅基流动功能路由」，
+    //    但角标过去报的是 ACTIVE（默认 OpenRouter）的模型名 = **对用户说假话**。
+    //    这里记下真正调通的模型与出处，角标如实显示。
+    actualProvider = 'SiliconFlow';
+    actualModel = f.model;
+  }
   return txt;
 }
 
@@ -266,6 +273,11 @@ function markDead(ms, why) {
 function llmUsable() { return !!ACTIVE.key && Date.now() >= quotaDeadUntil; }
 // 诚实标注：区分「没配 key」/「额度或限流熔断」/「已配置但本课还没实测过」三种状态。
 let llmVerified = false;
+// ⚠️ 实际调通的模型与出处（2026-10-20 加）：课堂默认走硅基流动功能路由，
+//    但角标过去显示的是 ACTIVE（默认 OpenRouter）的首模型名 —— 名字与事实不符。
+//    规矩：角标只显示**真正调通过的那个模型**，没调通就不显示。
+let actualProvider = null;
+let actualModel = null;
 function llmStatus() {
   const usable = llmUsable();
   let state = 'ready', reason = deadReason;
@@ -273,7 +285,11 @@ function llmStatus() {
   else if (!usable) { state = 'circuit-open'; reason = deadReason || '额度/限流熔断中'; }
   else if (!llmVerified) { state = 'unverified'; reason = '已配置，但本课尚未实测（首次调用前不保证可用）'; }
   else { state = 'verified'; reason = ''; }
-  return { usable, verified: llmVerified, state, reason, until: quotaDeadUntil, model: goodModel || MODEL, provider: ACTIVE.label };
+  return {
+    usable, verified: llmVerified, state, reason, until: quotaDeadUntil,
+    model: actualModel || goodModel || MODEL,
+    provider: actualProvider || ACTIVE.label,
+  };
 }
 
 // ---- 端点解析（支持 http 假模型 / 覆盖）----
@@ -399,7 +415,12 @@ async function orChat(system, user, opts = {}) {
   for (const m of order) {
     if (deadline && Date.now() > deadline) return '';   // 超预算 → 立即走兜底，不拖慢课堂
     const txt = await p._limit(() => oneCall(p, m, system, user, opts)); // 受并发限制（智谱免费档串行）
-    if (txt) { goodModel = m; llmVerified = true; if (process.env.LINGJING_DIAG) console.error('[orChat] got txt len=' + txt.length); return txt; }
+    if (txt) {
+      goodModel = m; llmVerified = true;
+      actualProvider = p.label; actualModel = m;   // 诚实记账：角标显示真正调通的模型
+      if (process.env.LINGJING_DIAG) console.error('[orChat] got txt len=' + txt.length);
+      return txt;
+    }
     if (!llmUsable()) return '';                        // 已熔断
   }
   if (process.env.LINGJING_DIAG) console.error('[orChat] return EMPTY (all models empty)');

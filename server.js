@@ -2,7 +2,6 @@
 // 让人点开浏览器就能当老师教课，看 AI 学生反应。本机跑，不过 .NET/Go/Unity/云 基建税。
 // 运行： node server.js   →   浏览器开 http://localhost:8080
 //       （LINGJING_OR_KEY 已配置则为真 LLM 学生；否则确定性兜底语料）
-// 3D 课室：浏览器开 http://localhost:8080/classroom3d.html （Three.js 已本地化，无需联网）
 
 const http = require('http');
 const fs = require('fs');
@@ -39,6 +38,23 @@ function secHeaders() {
   };
 }
 function applySec(res) { for (const [k, v] of Object.entries(secHeaders())) res.setHeader(k, v); }
+
+// 跨域支持（2026-10-20 海外路线）：前端部署在 GitHub Pages / 自定义域，与后端 hongchenlingjing.com 不同源，
+// 浏览器会拦掉跨域 API 调用。这里按"白名单来源"回传 CORS 头；同源（无 Origin 头）时无副作用。
+// 可用 LINGJING_CORS_ORIGINS 覆盖（逗号分隔）。默认含 GitHub Pages 默认域、自定义域、主域、本地。
+function applyCors(res, req) {
+  const origin = req.headers && req.headers.origin;
+  const allowed = (process.env.LINGJING_CORS_ORIGINS ||
+    'https://genesis-plan.github.io,https://kelei.hongchenlingjing.com,https://hongchenlingjing.com,http://localhost:8080')
+    .split(',').map((s) => s.trim()).filter(Boolean);
+  if (origin && allowed.includes(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+  }
+  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Max-Age', '86400');
+}
 
 // 客户端 IP（部署在反代后取 X-Forwarded-For 首跳；本地直连取 socket 地址）
 function clientIp(req) {
@@ -141,7 +157,6 @@ function serveStatic(req, res) {
   let urlPath = decodeURIComponent(req.url.split('?')[0]);
   // 2026-09-18 用户指示：课室背景要用「有窗户、有阳光照进来、有煤油灯」的战争年代照片课室，
   // 3D 程序化课室（空棕色盒子、学生被课桌挡住只剩头）"以后不要用" → 根路径回到照片课室。
-  // 3D 变体仍保留在 /classroom3d.html（未删除，随时可改回这一行恢复为默认）。
   if (urlPath === '/') urlPath = '/classroom.html';
   // 防目录穿越：规范化后必须仍在 public/ 内
   const filePath = path.join(__dirname, 'public', path.normalize(urlPath));
@@ -164,6 +179,8 @@ function serveStatic(req, res) {
 }
 
 const server = http.createServer((req, res) => {
+  applyCors(res, req); // 跨域 API 支持（GitHub Pages 等前端跨域调用后端时需要；同源无 Origin 时无害）
+  if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); } // CORS 预检
   // 限流（安全）：开课/回话类端点每 IP 每分钟限次，超限 429。GET 与静态资源不在此列。
   if (req.method === 'POST' && /^\/api\/(class\/start|class\/reply|teach|llm|image|asr)$/.test(req.url.split('?')[0])) {
     if (!rateOk(clientIp(req))) {
@@ -196,7 +213,7 @@ const server = http.createServer((req, res) => {
       body += c;
     });
     req.on('end', async () => {
-      const sc = getStrangerId(req, res); // R-A1：取/设匿名身份（须在 writeHead 前）
+      const sc = getStrangerId(req, res, isHttps(req)); // R-A1：取/设匿名身份（须在 writeHead 前；跨域 HTTPS 时 SameSite=None;Secure）
       let lesson, resumeWorld = null;
       try {
         const j = JSON.parse(body || '{}');
@@ -291,7 +308,7 @@ const server = http.createServer((req, res) => {
       body += c;
     });
     req.on('end', async () => {
-      const sc = getStrangerId(req, res); // R-A1：取/设匿名身份（须在 writeHead 前）
+      const sc = getStrangerId(req, res, isHttps(req)); // R-A1：取/设匿名身份（须在 writeHead 前；跨域 HTTPS 时 SameSite=None;Secure）
       let lesson;
       try {
         const j = JSON.parse(body || '{}');
@@ -403,7 +420,7 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // 其余 GET 一律走静态资源（含 /classroom3d.html 与本地 /three.module.js）
+  // 其余 GET 一律走静态资源（页面 / 资源 / 合规页 / PWA 壳）
   if (req.method === 'GET') {
     serveStatic(req, res);
     return;
@@ -415,7 +432,6 @@ const server = http.createServer((req, res) => {
 server.listen(PORT, () => {
   console.log(`灵境·课室 MVP 运行中 → http://localhost:${PORT}`);
   console.log(`  2D 课室:  http://localhost:${PORT}/`);
-  console.log(`  3D 课室:  http://localhost:${PORT}/classroom3d.html  (Three.js 已本地化，无需联网)`);
   console.log(`  会话式课堂(老师可回话): POST /api/class/start , POST /api/class/reply`);
   console.log(`  ${process.env.LINGJING_SILICONFLOW_KEY ? '已检测到 LINGJING_SILICONFLOW_KEY：AI 学生 + 工具全部走硅基流动免费模型（DeepSeek-R1-0528-Qwen3-8B 等），失败自动 OpenRouter 免费兜底' : (process.env.LINGJING_OR_KEY ? '仅检测到 LINGJING_OR_KEY：AI 学生走 OpenRouter 免费兜底' : '未检测到免费模型 Key：AI 学生用确定性兜底语料')}`);
 });

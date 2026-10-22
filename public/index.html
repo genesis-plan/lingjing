@@ -4,6 +4,14 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>灵境·课室 — 教师体验</title>
+<meta name="theme-color" content="#26215C" />
+<link rel="manifest" href="/manifest.json" />
+<link rel="icon" href="/icons/icon-192.png" sizes="192x192" />
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="灵境课室" />
 <style>
   :root {
     --bg:#eef1f6; --card:#fff; --ink:#1f2330; --muted:#6b7280; --line:#e5e7eb;
@@ -90,6 +98,10 @@
       <span id="mode"></span>
     </div>
     <label class="chk"><input type="checkbox" id="interactive" /> 互动模式：学生问完我打字回答，再看下一轮（默认一键跑满、实时看反应）</label>
+    <div class="row" style="margin-top:10px">
+      <button id="installBtn" class="ghost" hidden>装到桌面（当 APP 用）</button>
+      <span style="font-size:12px;color:var(--muted)">装后可从手机桌面直接进、无地址栏。也可在浏览器菜单里「添加到主屏幕」。</span>
+    </div>
   </div>
 
   <div id="room" class="hidden">
@@ -127,7 +139,9 @@
   <div class="foot">
     纯前端 + 极简 Node 本地服务，本机运行、未部署。学生当堂把你讲的和他们自己想的写下来、向你追问；
     课后你会拿到一份「他问的 / 你答的」逐条清单，答到没由你自己判。详见 docs/classroom-framework.md。<br>
-    本页用匿名 cookie 仅统计「是否有陌生人二次到访」以验证需求，不含个人信息、不跨站追踪；浏览器开启「请勿追踪 (DNT)」即完全不记录。
+    本页用匿名 cookie 仅统计「是否有陌生人二次到访」以验证需求，不含个人信息、不跨站追踪；浏览器开启「请勿追踪 (DNT)」即完全不记录。<br>
+    <strong>本页与课堂内含 AI 生成内容</strong>（AI 学生由大模型扮演），界面已按《人工智能生成合成内容标识办法》显著标注，导出文件亦带生成属性信息。<br>
+    <a href="/privacy.html">隐私政策</a> · <a href="/terms.html">用户协议与 AI 内容标识规范</a>
   </div>
 </div>
 
@@ -226,7 +240,7 @@
     const minutes = (ev.minutes && ev.minutes.md) || '';
     $('gainBox').innerHTML =
       '<h3 style="margin:6px 0">我的收获（教中学反馈）<span class="badgeAI">AI 生成</span></h3><pre class="md">' + esc(gain) + '</pre>' +
-      '<h3 style="margin:14px 0 6px">课堂纪要（五生合写）<span class="badgeAI">AI 生成</span></h3><pre class="md">' + esc(minutes) + '</pre>' +
+      '<h3 style="margin:14px 0 6px">课堂纪要（镜子写，含 AI 生成标识）<span class="badgeAI">AI 生成</span></h3><pre class="md">' + esc(minutes) + '</pre>' +
       '<p class="hint">答到没、懂没懂，由你自己判——机器只把「他问的 / 你答的」并排摆好。</p>';
     $('drawer').classList.remove('hidden');
   }
@@ -300,6 +314,35 @@
     $('room').classList.add('hidden'); $('setup').classList.remove('hidden');
     $('drawer').classList.add('hidden'); $('replyPanel').classList.add('hidden');
   };
+
+  // ===== PWA：注册 Service Worker + 「装到桌面」按钮 =====
+  // 装上以后从手机桌面直接进、离线可开、没有浏览器地址栏——即「APP」的最小可用形态，
+  // 且不依赖任何应用商店资质（商店上架清单见 docs/上架清单.md）。
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js').catch(() => { /* 装不上不影响主流程 */ });
+    });
+  }
+  let deferredPrompt = null;
+  const installBtn = document.getElementById('installBtn');
+  const standalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone;
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault(); deferredPrompt = e;
+    if (installBtn) { installBtn.hidden = false; installBtn.textContent = '装到桌面（当 APP 用）'; }
+  });
+  if (installBtn) {
+    if (standalone) installBtn.hidden = true;          // 已经装过了，按钮没必要出现
+    installBtn.onclick = async () => {
+      if (!deferredPrompt) {                            // iOS Safari 没有这个事件 → 给手动路径
+        window.alert('iPhone / iPad：点底部「分享」→「添加到主屏幕」。\n安卓 Chrome：右上角菜单 →「安装应用 / 添加到主屏幕」。');
+        return;
+      }
+      deferredPrompt.prompt();
+      const r = await deferredPrompt.userChoice;
+      if (r && r.outcome === 'accepted') installBtn.hidden = true;
+      deferredPrompt = null;
+    };
+  }
 </script>
 </body>
 </html>

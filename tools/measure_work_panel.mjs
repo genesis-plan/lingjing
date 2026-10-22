@@ -1,6 +1,6 @@
 // 量课后面板：到底要滚几屏？哪一块最占地方？
 // 用途：判断"界面变成文字"是不是真的 —— 用数字说话，不靠感觉。
-const URL_ = process.env.LJ_URL || 'http://127.0.0.1:8080/classroom3d.html';
+const URL_ = process.env.LJ_URL || 'http://127.0.0.1:8080/';
 const PORT = 9232;
 const fs = await import('node:fs');
 const path = await import('node:path');
@@ -41,7 +41,7 @@ try {
   await send('Page.navigate', { url: URL_ });
   await sleep(3500);
 
-  // ---- 打开时：3D 课室占多大 ----
+  // ---- 打开时：课室占多大 ----
   const openInfo = await evaluate(`(()=>{
     const c = document.querySelector('canvas');
     const r = c ? c.getBoundingClientRect() : null;

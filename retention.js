@@ -36,7 +36,9 @@ function getStrangerId(req, res, secure) {
   const m = cookie.match(/(?:^|;\s*)lid=([a-f0-9]{16})/);
   if (m) return { id: m[1], header: null, tracked: true };
   const id = crypto.randomBytes(8).toString('hex'); // 16 hex 字符
-  const header = `lid=${id}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`;
+  // 跨域（前端在 GitHub Pages/自定义域）需 SameSite=None;Secure 才能带 cookie；本地 HTTP 仍用 Lax 保持现状。
+  const scFlag = secure ? 'SameSite=None; Secure' : 'SameSite=Lax';
+  const header = `lid=${id}; Max-Age=31536000; Path=/; HttpOnly; ${scFlag}`;
   if (res && typeof res.setHeader === 'function') {
     res.setHeader('Set-Cookie', header); // 在 writeHead 之前设置才能随响应发出
   }

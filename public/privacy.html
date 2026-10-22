@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#26215C">
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icons/icon-192.png" sizes="192x192">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<title>灵境·课室 — 隐私政策</title>
+<style>
+  :root{ --ink:#1f2330; --mut:#5b6070; --line:#e3e5ec; --brand:#4f46e5; --bg:#f7f8fb; }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;line-height:1.75;font-size:15px}
+  .wrap{max-width:760px;margin:0 auto;padding:26px 18px 70px}
+  h1{font-size:22px;margin:0 0 4px}
+  h2{font-size:16px;margin:26px 0 8px;padding-left:9px;border-left:3px solid var(--brand)}
+  .meta{color:var(--mut);font-size:13px;margin:0 0 6px}
+  .card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:6px 16px}
+  table{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px}
+  th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+  th{background:#f2f3f8;font-weight:600}
+  ul{padding-left:20px;margin:6px 0}
+  li{margin:3px 0}
+  .tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:999px;background:#eaf3de;color:#3b6d11;margin-right:6px}
+  .tag.amber{background:#faeeda;color:#854f0b}
+  a{color:var(--brand)}
+  .back{display:inline-block;margin-bottom:14px;font-size:13px}
+  code{background:#f2f3f8;padding:1px 5px;border-radius:4px;font-size:13px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <a class="back" href="/">← 回到灵境·课室</a>
+  <h1>隐私政策</h1>
+  <p class="meta">版本 v1.0 ｜ 生效日期 2026-10-19 ｜ 适用主体：灵境·课室（运营方：广州红尘灵境）</p>
+  <p class="meta">本政策说明我们<strong>实际</strong>收集什么、为什么收集、存在哪里、保存多久、如何删除。<br>
+  凡本政策未写明的数据类型，我们<strong>没有收集</strong>。</p>
+
+  <div class="card">
+
+  <h2>一、我们是谁</h2>
+  <ul>
+    <li>产品名称：灵境·课室（Personal AI Brain · Knowledge Base 消费产品线之一）</li>
+    <li>运营主体：广州红尘灵境（个体工商户/有限责任公司，营业执照主体）</li>
+    <li>联系邮箱与主体信息见文末「联系我们」</li>
+  </ul>
+
+  <h2>二、我们收集什么（完整清单）</h2>
+  <table>
+    <tr><th>数据</th><th>来源</th><th>用途</th><th>保存</th></tr>
+    <tr><td>随机匿名标识 lid（16 位十六进制）</td><td>首次访问时由服务端生成，下发 HttpOnly Cookie</td>
+        <td>仅用于「这次和上次是不是同一个人」的去重统计</td><td>Cookie 1 年；统计文件由运营方离线读取</td></tr>
+    <tr><td>访问事件行：时间戳、上述 lid、入口类型、你输入的<strong>课题标题（前 120 字）</strong></td>
+        <td>每次点「开始上课」时写入服务器 sessions/retention.jsonl（只增不删）</td>
+        <td>验证「是否有陌生人自发二次到访」这一产品假设</td><td>服务器本地文件，不对外提供</td></tr>
+    <tr><td>你的教案正文（课堂内容）</td><td>你在输入框/语音输入的内容</td>
+        <td>发给所选的大模型服务商生成 AI 学生的提问</td><td><strong>课堂会话仅存服务器内存，进程重启即清空</strong>；纪要文件落服务器 sessions/ 目录</td></tr>
+    <tr><td>技能卡片与复习排期</td><td>课后自动生成</td><td>跨课复习提醒</td><td><strong>只存在你自己浏览器的 localStorage</strong>，不上传</td></tr>
+    <tr><td>麦克风音频</td><td>点击「语音输入」时</td><td>转成文字填入输入框</td><td><strong>音频不上传、不离开你的浏览器</strong>（使用浏览器内置语音识别）</td></tr>
+    <tr><td>设备与访问日志（IP、User-Agent）</td><td>服务器 nginx / 应用日志</td><td>安全防护与故障排查</td><td>按服务器日志策略滚动保存</td></tr>
+  </table>
+  <p style="font-size:13px;color:var(--mut)"><span class="tag amber">不收集</span>
+  没有账号体系，不收集手机号、邮箱、身份证、通讯录、精确位置、相册；不做人脸与声纹识别。</p>
+
+  <h2>三、大模型服务（第三方）</h2>
+  <p>课堂中 AI 学生的提问由大模型生成。你的<strong>教案正文会发送给你当前所选的服务商</strong>，可能包括：
+  OpenRouter、硅基流动（SiliconFlow）、智谱 AI、DeepSeek。密钥保存在<strong>服务端</strong>，前端页面与安装的 APP 均不接触密钥。</p>
+  <ul>
+    <li>请<strong>不要在教案里写入姓名、身份证号、手机号、账号密码、未公开商业机密</strong>；这些内容会被发送至第三方服务商。</li>
+    <li>不配置任何密钥时，产品自动降级为<strong>本地确定性兜底语料</strong>，此时教案不会离开你的设备。</li>
+  </ul>
+
+  <h2>四、你的选择</h2>
+  <ul>
+    <li><strong>退出追踪</strong>：浏览器发送 <code>DNT: 1</code>（请勿追踪）时，我们不设 Cookie、不记留存。</li>
+    <li><strong>清除本地数据</strong>：清除本站 localStorage 与 Cookie，或在 APP 设置里「删除 APP 数据」，即全部消失。</li>
+    <li><strong>注销</strong>：本产品不设账号，故无需注销；你的匿名标识可随时通过删除 Cookie 失效。</li>
+    <li><strong>删除服务端记录</strong>：来信即可，我们人工删除对应 lid 的全部记录。</li>
+  </ul>
+
+  <h2>五、AI 生成内容标识（合规专项）</h2>
+  <p>依据《人工智能生成合成内容标识办法》（网信办等四部门，2025-09-01 施行）：
+  <span class="tag">显式标识</span>界面上，AI 学生（镜子）的每一句发言、课后《课堂纪要》与《我的收获》均带<strong>「AI 生成」显著标注</strong>；
+  <span class="tag">隐式标识</span>导出的课堂纪要文件<strong>首行写入生成属性信息</strong>（内容属性、服务提供者、内容编号）。
+  任何组织和个人不得删除、篡改、伪造、隐匿上述标识。标识的具体方法与样式见
+  <a href="/terms.html">《用户协议与 AI 内容标识规范》</a>。</p>
+
+  <h2>六、儿童与未成年人</h2>
+  <p>本产品面向教师与知识工作者设计，不面向 13 岁以下儿童，也不面向中小学学科作业场景。
+  若你是未成年人，请在监护人陪同下阅读本政策。</p>
+
+  <h2>七、安卓分发版（TAPTAP 等应用商店）</h2>
+  <p>本产品除网页版外，也以安卓 App 形式在应用商店（如 TAPTAP）分发。该 App 只是网页版的封装壳，游戏逻辑仍在服务器端，App 本身<span class="tag">不采集</span>额外个人信息。</p>
+  <p>依平台与监管要求，联网游戏须接入<span class="tag amber">实名认证与防沉迷</span>。该能力由应用商店平台（如 TapTap 登录）在其侧完成，我们<span class="tag">不接收</span>你的真实姓名、身份证号等实名信息；未成年人游戏时长与消费限制按国家规定由平台执行。</p>
+
+  <h2>八、政策变更</h2>
+  <p>若本政策发生实质变更（新增收集类型、改变用途或延长保存期限），我们会在本页面更新版本号与生效日期。</p>
+
+  <h2>九、联系我们</h2>
+  <ul>
+    <li>主体：广州红尘灵境 ｜ 站点域名：hongchenlingjing.com（已完成 ICP 备案）</li>
+    <li>隐私与合规咨询：请通过站点公开联系方式来信，15 个工作日内答复</li>
+  </ul>
+  </div>
+
+  <p style="font-size:12px;color:var(--mut);margin-top:20px">
+    本页为独立可访问页面（非弹窗、非协议内嵌），符合应用商店对隐私政策 URL 的要求。
+  </p>
+</div>
+</body>
+</html>
