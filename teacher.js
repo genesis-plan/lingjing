@@ -71,6 +71,7 @@ const gal = require('./galois.js');   // 伽罗瓦连接：镜子本体，盲区
 const coal = require('./coalgebra.js'); // 余代数/互模拟：无限讲授=余归纳流；条条大道通罗马=gfp（2026-09-27 落）
 const fnc = require('./function.js');      // 函数思想算子（fn 已被 functor.js 占用）
 const reflection = require('./public/reflection.js');   // 双稿制确定性反思引擎（总结方法论解耦为独立模块）
+const fidelity = require('./probe-fidelity.js');  // 探测保真：镜子引用先生原话时只准原样引（2026-10-22 落）
 
 const llm = require('./llm.js');   // LLM 传输层已抽离为独立连接器（见 llm.js）
 const { KEY, MODEL, MODEL_CHAIN, oneCall, orChat, sfChat, llmStatus, llmUsable, markDead, LLM_BUDGET_MS } = llm;
@@ -183,7 +184,12 @@ const PROBE_ROLES = {
   // 保号性（sign preservation）：你给的方向/符号判断，在邻近情形里还保号吗？逼"翻号反例"
   sign:     (c) => `针对「${c}」，问先生：你这句话是朝一个方向的（对/错、必然/偶然、强/弱），那在稍微不一样的情形里，这个方向还成立吗？能不能举一个让方向翻过来的反例？`,
   // 阶比较（order comparison）：你做的"谁比谁高/低阶、等价、可忽略"判断，锚定极限过程了吗？逼"换趋近方向会不会反过来 / 等价是不是就等于它"
-  order:    (c) => `针对「${c}」，问先生：你说它比另一个高阶（或可以忽略另一个），这是在朝哪个方向趋近于什么的时候才成立的？换个趋近方向，这个大小关系会反过来吗？你说它们"等价"，是不是就等于它（等价是极限比值为1，不是真的相等）？`,
+  // ⚠️ 2026-10-22 修（真机模拟实测）：原文里带了一句**可被当成先生原话引用的断言**——
+  //   "（等价是极限比值为1，不是真的相等）"。模型把它当成了先生说过的话复述出去，
+  //   实测原话："你说等价是极限比值，那它俩一直相等吗？" —— 而先生压根没说过这句。
+  //   规矩：姿态描述里**只许说怎么问，不许塞可以被当成"先生说过的话"的内容断言**。
+  //   断言留给镜子自己从先生原话里找，找不到就不许说（见 probe-fidelity.js）。
+  order:    (c) => `针对「${c}」，问先生：你说它比另一个高阶（或可以忽略另一个），这是在朝哪个方向趋近于什么的时候才成立的？换个趋近方向，这个大小关系会反过来吗？他说它们"等价"，是不是就等于它？`,
   // 极限运算法则前提（law premise）：你做极限运算时，先确认法则前提了吗？逼"未定式识别/缺前提仍套公式"
   law:     (c) => `针对「${c}」，问先生：你这处代入/拆/套四则求极限，各子极限是不是都存在且为有限实数？分母极限是不是 ≠0（商的法则）？内极限是不是在外函数连续点（复合法则）？有没有踩到未定式（0/0、∞/∞、∞−∞…）却直接套了四则？`,
   // 夹逼准则（squeeze / 极限存在准则Ⅰ）：三条件缺一不可——双边、两边同极限、去心邻域内处处成立
@@ -231,11 +237,27 @@ function probeTarget(concepts, k, round) {
 //    它基础 EIG 最低（p_t=0.9，人必然答），可恰恰是"人以为自己懂了、其实混淆了两个概念"的**高发区**。
 //    纯 EIG 会几乎永不优先问它。所以分层覆盖约束必须保留：EIG 只决定池内顺序，不决定要不要照到。
 //    一句话：EIG 管"问哪一枚更值"，不管"哪些层面必须被照到"。
-function probeKind(k, round, { responseMode = null, recentTypes = [], coverRounds = PROBE_ORDER.length } = {}) {
-  const n = PROBE_ORDER.length;
+//
+// —— 课题门禁：极限/分析行话只在**极限类课题**上用 ——
+// ⚠️ 2026-10-22 修（真机模拟 5 课题 × 4 轮实测）：order/law/squeeze/cauchy 这几类是
+//   分析/极限的行话（"极限比值""子极限""夹逼""未定式"）。原来它们跟另外 9 类**平权**参与选型，
+//   于是"光合作用""机会与期望"这种非极限课题也被问了"叶绿体是不是最小单位""等价是不是极限比值"。
+//   实测：order 类 3 条**全部**是范畴错误（0/3 通过），而 bound 4/4、sign 3/3 全部通过。
+//   规律很清楚：**行话跟课题不匹配，镜子就会把行话当成先生说过的话**。
+//   所以：非极限课题直接不选这几类（不是降权，是不选），让它们回到真正讲极限的场合。
+const LIMIT_TYPES = ['order', 'law', 'squeeze', 'cauchy'];
+// 课题是否属于"极限/分析"类。看教案正文与概念里有没有极限/微积分那套词。
+function isLimitTopic(lessonText, concepts) {
+  const hay = [String(lessonText || ''), (concepts || []).join(' ')].join(' ');
+  return /极限|趋近|收敛|级数|微积分|积分|导数|微分|连续|可导|留数|泰勒|展开|发散|无穷小|无穷大|夹逼|柯西/.test(hay);
+}
+function probeKind(k, round, { responseMode = null, recentTypes = [], coverRounds = PROBE_ORDER.length, limitTopic = true } = {}) {
+  // 非极限课题：把极限行话那几类剔出候选池（不选，不是降权）。
+  const order = limitTopic ? PROBE_ORDER : PROBE_ORDER.filter((t) => LIMIT_TYPES.indexOf(t) < 0);
+  const n = order.length;
   const seen = new Set(recentTypes.filter(Boolean));
-  const unseen = PROBE_ORDER.filter((t) => !seen.has(t));
-  const pool = (round <= coverRounds && unseen.length) ? unseen : PROBE_ORDER;
+  const unseen = order.filter((t) => !seen.has(t));
+  const pool = (round <= coverRounds && unseen.length) ? unseen : order;
 
   const streakOf = (t) => {
     let s = 0;
@@ -248,7 +270,7 @@ function probeKind(k, round, { responseMode = null, recentTypes = [], coverRound
     if (e > bestEig) { bestEig = e; best = t; }
   }
   // 全被折扣压到同值（理论上不会，保险起见）→ 退回轮转，保证课堂一定cover到不同类型
-  return best || PROBE_ORDER[(((k + round - 1) % n) + n) % n];
+  return best || order[(((k + round - 1) % n) + n) % n];
 }
 
 // 信息论覆盖（概念空间）：探测对要点的覆盖 + 剩余盲区熵；覆盖 ≠ 掌握，只报事实
@@ -544,7 +566,10 @@ async function mirrorAsk(st, ctx) {
       `先生在讲：《${lessonTitle}》\n内容：${lessonText}\n这枚缺口：${gap}\n你的旧想法：${st.mis}\n这轮姿态：${ctx.role}`,
       { maxTokens: 120, temperature: 0.9 + (i % 3) * 0.03, deadline });
     say = (cleanSay(s) || '').split('\n').map((x) => x.trim()).filter(Boolean).pop() || '';
-    if (say.length > 48) say = say.slice(0, 48);
+    // ⚠️ 2026-10-22 修（真机模拟抓到的真缺陷）：原来按字数硬裁 `slice(0,48)`，
+    //   会把话裁成半句（实测原话：「…突然下雨几天见不到阳光，」——悬空逗号）。
+    //   改为按标点边界裁（probe-fidelity.clipAtBoundary）；裁不出完整句就判不可用，交兜底语料。
+    say = fidelity.clipAtBoundary(say, 48);
   } catch { say = ''; }
 
   // —— 兜底：退回旧的"单次 chat"用法（已实测可用），不让镜子变哑 ——
@@ -579,7 +604,31 @@ async function mirrorAsk(st, ctx) {
     const t = parseTurn(fb, concepts.length, st.name);
     say = t.say || '';
   }
-  return say;
+
+  // —— 保真闸门（2026-10-22 真机模拟抓到的真缺陷）——
+  //   实测原话（勾股定理）：先生说的是"面积是 a 的平方加 2ab 加 b 的平方"，
+  //   镜子复述成"面积是a的平方加2ab加b" —— b 的平方被吃掉（数学上是不同的式子）。
+  //   实测原话（同课题）：镜子说"你说等价是极限比值" —— 先生压根没说过"极限比值"。
+  //   实测原话（光合作用）：先生只说"发生在叶绿体里"，镜子却说"叶绿体不是最小单位"。
+  //   规矩：镜子可以引用先生的话，但**只准原样引**。引错了就当作这句没成，
+  //   交回兜底语料（宁可问得朴素，不许替先生编话 —— 编话比不提问更坏）。
+  if (say) {
+    const fid = fidelity.checkFidelity(say, lessonText + '\n' + (ctx.teacherReply || ''));
+    if (!fid.faithful) {
+      // 引述失真 → 这句作废，交回兜底语料（宁可问得朴素，不许替先生编话 —— 编话比不提问更坏）。
+      // 把原因带出去，由调用方（studentTurn）决定怎么报，不在这里偷偷改状态。
+      return { say: '', rejected: fid.reasons };
+    }
+    // —— 形状清理（不判对错，只去掉"不像人说话"的部分）——
+    //   ④ 口头禅复读：实测 10 条探测全部以"诶，那要是…"开头（人设口头禅被逐字复读）。
+    //      本场已用过 ⇒ 摘掉这处开头。
+    say = fidelity.dedupeCatch(say, st.catch, (st.memory || []).map((m) => m.text));
+    //   ⑤ 退化成"请先生讲讲"：实测「…怎么算？先生你讲讲。」—— 摘掉后半截。
+    say = fidelity.stripBeggingTail(say);
+    //   清理后若不成话（太短/没内容）→ 同样作废，交兜底。
+    if (!say || say.length < 8 || !/[一-龥]/.test(say)) return { say: '', rejected: [{ kind: 'degenerate-shape' }] };
+  }
+  return { say, rejected: null };
 }
 
 // ===== 单个学生的一轮：一枚探测（类型 + 发言）=====
@@ -587,13 +636,17 @@ async function mirrorAsk(st, ctx) {
 // 依据认知研究：学习只在学生到达 impasse（卡住）之后发生，学生不制造卡点，讲得再好也没用。
 async function studentTurn(st, ctx) {
   const { kind, target, round, concepts, teacherReply, i } = ctx;
-  const raw = await mirrorAsk(st, ctx);
+  const res = await mirrorAsk(st, ctx);
+  const raw = res && typeof res === 'object' ? (res.say || '') : (res || '');
+  const rejected = res && typeof res === 'object' ? (res.rejected || null) : null;
   // 分配 'land'（薄教案）时强制保留，不让本地正则把"落地挑战"误判成普通六类之一
   const kind2 = kind === 'land' ? 'land' : kind;
   //   LLM 说出口的不再叠加换说法（它本来就自然），只有兜底语料需要去模板化——
   //   模板感正是兜底语料的问题，不是产品的问题。
   const finalSay = raw || fallbackSay(st, target, kind2, round, st.memory.map((m) => m.text), { teacherReply, i });
-  return { say: finalSay, type: kind2, usedLLM: !!raw, ci: ctx.targetIdx };   // ci = 盯住的是第几个要点
+  //   rejected 非空 = 镜子这句引用先生原话时失真（编造术语/假前提/丢了指数），已弃用改走兜底。
+  //   诚实记账：这种情况**不算**真 LLM 发言（用的不是模型那句），usedLLM 必须报 false。
+  return { say: finalSay, type: kind2, usedLLM: !!raw, rejected, ci: ctx.targetIdx };   // ci = 盯住的是第几个要点
 }
 
 // ===== 镜子的「接住」拍：这一拍不追问，只把先生刚说的话举回去 =====
@@ -847,6 +900,9 @@ function createSession(lesson, { maxRounds = 4, world } = {}) {
           // 2026-09-29 修：传全场类型（非最近4枚）——"本场还没照到的类"是全场语义，
           // 传短窗会让 13 类名单里末位的类型（如 gap/extend）永远进不了覆盖池。
           recentTypes: probes.map((p) => p.type),
+          // 2026-10-22 修：非极限课题不选极限行话那几类（order/law/squeeze/cauchy）——
+          //   实测这些行话用在非极限课题上，镜子会把行话当成先生说过的话（详见 isLimitTopic 注释）。
+          limitTopic: isLimitTopic(lessonText, concepts),
         });
         targetIdx = (((k + round - 1) % Math.max(1, concepts.length)) + Math.max(1, concepts.length)) % Math.max(1, concepts.length);
         const spec = buildQuestionSpec({
