@@ -40,13 +40,13 @@ function secHeaders() {
 }
 function applySec(res) { for (const [k, v] of Object.entries(secHeaders())) res.setHeader(k, v); }
 
-// 跨域支持（2026-10-20 海外路线）：前端部署在 GitHub Pages / 自定义域，与后端 hongchenlingjing.com 不同源，
+// 跨域支持：前端部署在 GitHub Pages，与本地后端不同源时放开；默认仅放 GitHub Pages 与 localhost。
 // 浏览器会拦掉跨域 API 调用。这里按"白名单来源"回传 CORS 头；同源（无 Origin 头）时无副作用。
-// 可用 LINGJING_CORS_ORIGINS 覆盖（逗号分隔）。默认含 GitHub Pages 默认域、自定义域、主域、本地。
+// 可用 LINGJING_CORS_ORIGINS 覆盖（逗号分隔）。
 function applyCors(res, req) {
   const origin = req.headers && req.headers.origin;
   const allowed = (process.env.LINGJING_CORS_ORIGINS ||
-    'https://genesis-plan.github.io,https://kelei.hongchenlingjing.com,https://hongchenlingjing.com,http://localhost:8080')
+    'https://genesis-plan.github.io,http://localhost:8080')
     .split(',').map((s) => s.trim()).filter(Boolean);
   if (origin && allowed.includes(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
