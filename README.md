@@ -1,6 +1,6 @@
 # 灵境 LingJing
 
-[![License](https://img.shields.io/badge/license-%E4%BF%9D%E7%95%99%E6%89%80%E6%9C%89%E6%9D%83%E5%88%A9%20%2F%20UNLICENSED-red)](LICENSE)
+[![License](https://img.shields.io/badge/license-非商业免费%20%2F%20商业须书面授权-blue)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%E2%89%A522-brightgreen)](docs/02-使用指南.md)
 [![Deps](https://img.shields.io/badge/dependencies-0-brightgreen)](docs/04-技术参考.md)
 [![Core](https://img.shields.io/badge/core-%E7%A1%AE%E5%AE%9A%E6%80%A7%20%2F%20%E9%9D%9E%20LLM%E5%86%B3%E7%AD%96-green)](docs/03-设计思想.md)
