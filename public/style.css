@@ -305,6 +305,17 @@ textarea:focus { outline: none; border-color: var(--brand); }
 .compliance-list { margin: 0 0 10px; padding-left: 1.2em; color: var(--muted); line-height: 1.75; }
 .compliance-list li { margin-bottom: 4px; }
 .inline-link { color: var(--brand-dark); font-size: 16px; text-decoration: underline; }
+.byok-box { margin: 10px 0 14px; padding: 12px 14px; border: 1px solid #b9dfd5; border-radius: 12px; background: #f1faf7; }
+.byok-box h3 { font-size: 17px; margin: 0 0 4px; color: #0f5a50; }
+.byok-box .hint { margin: 0; }
+.price-row { gap: 12px; align-items: flex-start; }
+.price-field { flex: 1 1 200px; min-width: 160px; }
+.usage-list { margin: 6px 0 10px; }
+.usage-item { display: flex; flex-wrap: wrap; gap: 4px 10px; padding: 6px 0; border-bottom: 1px dashed #d7e5e0; font-size: 13px; color: #36504b; }
+.usage-item:last-child { border-bottom: none; }
+.usage-item b { color: #173b35; }
+#llm-usage-summary { margin: 4px 0 6px; font-size: 14px; color: #1d3b36; }
+select.text-input { appearance: auto; cursor: pointer; }
 .foot .foot-links { margin-top: 6px; font-size: 14px; color: var(--muted); }
 .foot a { color: var(--brand-dark); }
 

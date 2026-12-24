@@ -31,7 +31,15 @@ import {
   loadLibrary,
   saveLibrary,
 } from "./core/library.mjs";
-import { publicLlmStatus, saveLlmConfig, testLlmConnection, getLlmConfig, modelDisplayName } from "./core/llm.mjs";
+import {
+  publicLlmStatus,
+  saveLlmConfig,
+  testLlmConnection,
+  getLlmConfig,
+  modelDisplayName,
+  clearLlmUsage,
+  getUsageSummary,
+} from "./core/llm.mjs";
 import { llmTeachProbes, llmCoachHint, llmQualityCheck } from "./core/agents.mjs";
 import { evaluateExplanation } from "./core/rubric.mjs";
 import {
@@ -46,7 +54,7 @@ const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const PUBLIC_DIR = path.join(ROOT, "public");
 const PORT = Number(process.env.PORT || 8080);
 const HOST = process.env.HOST || "127.0.0.1";
-const APP_VERSION = "2.6.0";
+const APP_VERSION = "2.7.0";
 const MAX_BODY_BYTES = 256 * 1024;
 
 // 安全响应头：禁止嗅探 / 禁止被第三方页面嵌入 / 只加载本站脚本 / 不泄露来源路径
@@ -175,21 +183,25 @@ const server = http.createServer(async (req, res) => {
           sourceLabel: status.sourceLabel,
           modelLabel: status.modelLabel || status.model,
           isLocal: status.isLocal,
+          byok: status.byok,
+          billingMode: status.billingMode,
+          billingLabel: status.billingLabel,
           dataLeavesDevice: status.dataLeavesDevice,
         },
         data: {
-          storage: "学习档案与技能库只保存在这台电脑的 data/ 目录",
+          storage: "学习档案、技能库、模型配置与调用统计只保存在这台电脑的 data/ 目录",
           outbound: status.dataLeavesDevice
-            ? "当前已启用外部模型接口：你输入的文字、复述与技能卡会发送给该服务商；发送前会自动脱敏手机号、身份证号、银行卡号、邮箱"
+            ? "当前已启用外部模型接口（自带 API Key）：你输入的文字、复述与技能卡会直接发送给该服务商；费用由服务商按量向你收取，本软件不经手费用、不代收、不转售 API。发送前会自动脱敏手机号、身份证号、银行卡号、邮箱"
             : "当前只使用本机模型或纯本地规则，输入内容不离开这台电脑",
-          deletePath: "设置页「清除我的学习数据」可删除本机学习档案；技能库中已收录的公共技能卡需另行在 data/library/skills.json 处理",
+          deletePath: "设置页「清除我的学习数据」可删除本机学习档案；「清除调用统计」可删除本机调用记录；技能库中已收录的公共技能卡需另行在 data/library/skills.json 处理",
         },
         principles: [
           "默认本地离线，零费用；大模型失败自动退回确定性规则",
           "所有 AI 辅助生成内容统一标注「AI 辅助生成 · 仅供参考」",
           "评分、掌握度 BKT、复习排期 FSRS 由确定性引擎计算，AI 不改分",
           "技能库质检先跑确定性规则（隐私 / 广告 / 高风险断言），再叠加模型语义检查",
-          "外部接口必须 https 且经用户显式勾选同意；本机地址允许 http",
+          "外部接口必须 https、自带自己的 API Key 并显式勾选同意；本软件不经手费用、不代收、不转售 API；本机地址允许 http",
+          "每次调用只在本机记录 token 数与估算费用，不保存对话内容，以厂商账单为准",
           "模型输出如包含违法有害内容或联系方式会被过滤，退回规则文案",
         ],
       });
@@ -412,6 +424,9 @@ const server = http.createServer(async (req, res) => {
       if (model.length > 160) return sendJson(res, 400, { error: "模型名太长了（上限 160 字）" });
       const apiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
       if (apiKey.length > 300) return sendJson(res, 400, { error: "API Key 太长了（上限 300 字）" });
+      const provider = typeof body.provider === "string" ? body.provider.trim().slice(0, 40) : "";
+      const priceIn = body.priceIn === null || body.priceIn === undefined ? null : body.priceIn;
+      const priceOut = body.priceOut === null || body.priceOut === undefined ? null : body.priceOut;
       const check = validateLlmBaseUrl(baseUrl);
       if (!check.ok) return sendJson(res, 400, { error: check.error });
       try {
@@ -420,12 +435,17 @@ const server = http.createServer(async (req, res) => {
           baseUrl,
           model,
           apiKey,
+          provider,
+          priceIn,
+          priceOut,
           keepKeyIfEmpty: body.clearKey !== true,
           confirmExternal: body.confirmExternal === true,
         });
       } catch (err) {
         if (err?.code === "INVALID_BASE_URL") return sendJson(res, 400, { error: err.message });
         if (err?.code === "NEED_EXTERNAL_CONSENT") return sendJson(res, 400, { error: err.message, needConsent: true });
+        if (err?.code === "NEED_API_KEY") return sendJson(res, 400, { error: err.message, needApiKey: true });
+        if (err?.code === "INVALID_PRICE") return sendJson(res, 400, { error: err.message });
         throw err;
       }
       const status = await publicLlmStatus();
@@ -434,14 +454,21 @@ const server = http.createServer(async (req, res) => {
         const cfg = await getLlmConfig();
         if (cfg.enabled) test = await testLlmConnection(cfg, 25000);
       }
-      return sendJson(res, 200, { status, test });
+      // 连接测试本身也会记一条极小的用量；测完重新取一次统计，避免界面数字滞后
+      const fresh = await publicLlmStatus();
+      return sendJson(res, 200, { status: { ...status, usage: fresh.usage }, test });
     }
 
     if (req.method === "POST" && url.pathname === "/api/llm/test") {
       const cfg = await getLlmConfig();
       if (!cfg.enabled) return sendJson(res, 200, { ok: false, error: "还没有接入模型：先保存接口地址和模型名，或启动本地 Ollama" });
       const test = await testLlmConnection(cfg, 25000);
-      return sendJson(res, 200, { ...test, model: cfg.model, modelLabel: modelDisplayName(cfg.model), source: cfg.source });
+      return sendJson(res, 200, { ...test, model: cfg.model, modelLabel: modelDisplayName(cfg.model), source: cfg.source, usage: getUsageSummary() });
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/llm/usage/clear") {
+      clearLlmUsage();
+      return sendJson(res, 200, { ok: true, usage: getUsageSummary() });
     }
 
     // 传授追问教练：针对没讲到的维度，结合原话生成 3 个具体追问

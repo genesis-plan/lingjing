@@ -9,7 +9,7 @@
 
 [![Node](https://img.shields.io/badge/node-%E2%89%A520-brightgreen)](package.json)
 [![Deps](https://img.shields.io/badge/dependencies-0-brightgreen)](package.json)
-[![Tests](https://img.shields.io/badge/tests-9%20passing-green)](tests/core.test.mjs)
+[![Tests](https://img.shields.io/badge/tests-14%20passing-green)](tests/core.test.mjs)
 [![Policy](https://img.shields.io/badge/%E5%8D%81%E4%BA%94%E4%BA%94-%E6%99%BA%E8%83%BD%E5%AD%A6%E4%BC%B4%20%2F%20%E7%BB%88%E8%BA%AB%E5%AD%A6%E4%B9%A0-blue)](docs/00-最高水平规划.md)
 
 > 2026-12-24 起，本仓库从旧版「AI 课室」（人给 AI 上课）**整体重构**为「智能学伴」：面向 **18 岁以上成年人**的 AI 学习闭环。
@@ -32,7 +32,7 @@ node server.js          # → http://127.0.0.1:8080
 不用 `npm install`，不用 API key，不用联网，不上传任何数据（学习档案在 `data/learners/`，技能库在 `data/library/`）。
 
 ```bash
-npm test                # 核心引擎 + 内容完整性 + 传授评估 + 技能库合并测试（9 个测试）
+npm test                # 核心引擎 + 内容完整性 + 传授评估 + 技能库合并 + 合规 + BYOK 测试（14 个测试）
 npm run demo            # 命令行走一遍完整学习闭环
 npm run mcp             # MCP stdio server（给 Claude/Cursor/WorkBuddy 等调用）
 ```
@@ -120,7 +120,19 @@ LINGJING_LIBRARY_FILE=D:\path\to\skills.json
 
 ---
 
-## 合规与风险控制（v2.6.0 起）
+## 自带 API Key 接入国内大模型（v2.7.0 起，最稳的 BYOK 形态）
+
+设置页（首页底部「⚙ 模型设置」）现在支持选择国内厂商并填**你自己的 API Key**直连官方接口：
+
+- 预设入口：**火山方舟（豆包）**、**阿里云百炼（通义千问）**、**硅基流动 SiliconFlow**、**DeepSeek 开放平台**、**自定义 OpenAI 兼容接口**；模型名与输入/输出单价都可按控制台随时改。
+- **不经手费用**：本软件不代收、不转售 API、不做 API 中转；调用费用由厂商按量直接向你收取，产品只负责本机调用。
+- **Key 安全**：只存本机 `data/config/llm.json`（权限 0600、已 gitignore），界面只显示掩码；外部接口必须 https 且显式勾选同意；换厂商时不会沿用旧 Key。
+- **用量透明**：每次成功调用在本机 `data/config/llm-usage.json` 记录时间、模型、token 数与按你填写单价估算的费用，**不保存对话内容**；设置页可查看今日/累计、刷新或一键清除。
+- **为什么不做平台统一出 Key 按量收费**：那会变成面向公众的生成式 AI 服务提供者，需要经营主体、ICP 备案、生成式 AI 应用/功能登记、明码标价/退款/发票等；当前形态只做“本机运行 + 用户自带 Key 直连厂商”，零现金、低风险。
+
+---
+
+## 合规与风险控制（v2.6.0 起，v2.7.0 补 BYOK）
 
 接了大模型之后，合规不只在文档里，而是做成代码和界面里的护栏（详见 [docs/04-合规与风险控制.md](docs/04-合规与风险控制.md) 与页面 [public/compliance.html](public/compliance.html)）：
 
@@ -128,7 +140,8 @@ LINGJING_LIBRARY_FILE=D:\path\to\skills.json
 |---|---|
 | AI 生成内容难识别 | 所有大模型辅助内容统一显示 **「AI 辅助生成 · 仅供参考」**；API 返回 `aiGenerated` / `aiLabel`；评分、BKT、FSRS 仍由确定性引擎计算，AI 不改分 |
 | 外发个人信息 | 仅当使用**外部**接口时，发送前自动脱敏手机号、身份证号、银行卡号、邮箱（`core/compliance.mjs` `maskPII`） |
-| 外部接口明文 / 未告知 | 外部接口强制 `https`、地址不得夹带账号密码；设置页必须勾选同意「数据将离开本机」，服务端二次校验；API Key 只存本机（0600 权限），界面只显掩码 |
+| 外部接口明文 / 未告知 | 外部接口强制 `https`、地址不得夹带账号密码；设置页必须勾选同意「数据将离开本机」，服务端二次校验；API Key 只存本机（0600 权限），界面只显掩码；外部接口必须填用户自己的 Key（BYOK），换厂商不沿用旧 Key |
+| 平台代收 / 转售 API | 产品不代收、不转售、不做 API 中转；费用由用户直付厂商；调用统计只存本机且不含对话内容 |
 | 隐私 / 广告 / 高风险技能卡 | 技能库体检**先跑确定性规则**（手机号/身份证/银行卡/邮箱、微信/QQ/二维码/链接、医疗断言、荐股保本、绝对化承诺），再叠加模型语义检查；提示里的号码已脱敏，规则命中同类不重复报 |
 | 提示注入 / 模型输出越界 | 四个智能体 system prompt 加安全边界；模型输出若含违法有害内容或联系方式会被丢弃，退回规则文案 |
 | 个人数据无法删除 | 设置页「清除我的学习数据」二次确认后删除本机 `data/learners/<id>.json`（技能库公共卡片需另行处理） |
@@ -169,7 +182,7 @@ LINGJING_LIBRARY_FILE=D:\path\to\skills.json
 │   ├── teach.mjs             # 传授技能评估（五维 + 追问 + 技能卡）
 │   ├── market.mjs            # 技能卡→微课、关键词切分（LJ1- 口令编解码保留兼容）
 │   ├── library.mjs           # 技能库：同技能归并、相似去重、合并升级、版本历史、大模型对比 + 守卫
-│   ├── llm.mjs               # 可选大模型接入：环境变量 / 配置文件 / 自动探测本地 Ollama 或 llama.cpp；外部接口 https + 同意 + 脱敏
+│   ├── llm.mjs               # 可选大模型接入：环境变量 / 配置文件 / 本地 Ollama；自带 API Key 厂商预设、外部接口 https + 同意 + 脱敏、本机 token/费用统计
 │   ├── agents.mjs            # 三个大模型智能体：追问教练、学伴教练、技能库质检员（失败返回 null 交给规则兜底）
 │   ├── compliance.mjs        # 合规护栏：接口校验、PII 脱敏、输出过滤、技能卡确定性规则质检、AI 标识文案
 │   ├── engine.mjs            # 选课 / 提交讲解 / 总报告
@@ -179,7 +192,7 @@ LINGJING_LIBRARY_FILE=D:\path\to\skills.json
 ├── public/                   # 大字低门槛网页（index/app/style + compliance.html 合规说明页）
 ├── mcp/                      # MCP stdio server
 ├── scripts/demo.mjs          # 命令行演示
-├── tests/core.test.mjs       # node:test 单元测试（12 项，含合规护栏）
+├── tests/core.test.mjs       # node:test 单元测试（14 项，含合规护栏与 BYOK）
 ├── THIRD_PARTY_NOTICES.md    # 第三方模型与运行时许可（Qwen2.5 / llama.cpp）
 └── docs/
     ├── 00-最高水平规划.md     # 产品、市场、政策、架构、路线图
@@ -213,7 +226,7 @@ node mcp/lingjing-classroom-mcp.js
 
 ## 路线图
 
-- **Phase 0（本仓库 v2.6.0）**：引擎 + 7 课 + 大字网页双入口（学习技能 / 传授你的技能）+ 技能库（同一技能众人共建、对比合并 v1→v2→v3）+ **大模型智能体四角色**（技能库编辑、追问教练、学伴教练、质检员；本地 3B 模型零费用离线实测通过，规则兜底）+ **合规护栏**（AI 标识、外部接口 https/显式同意、外发 PII 脱敏、规则质检兜底、提示注入边界、安全响应头、一键清除学习数据）+ 顶部返回键 + MCP + 12 项测试 + 规划。
+- **Phase 0（本仓库 v2.7.0）**：引擎 + 7 课 + 大字网页双入口（学习技能 / 传授你的技能）+ 技能库（同一技能众人共建、对比合并 v1→v2→v3）+ **大模型智能体四角色**（技能库编辑、追问教练、学伴教练、质检员；本地 3B 模型零费用离线实测通过，规则兜底）+ **合规护栏**（AI 标识、外部接口 https/显式同意、外发 PII 脱敏、规则质检兜底、提示注入边界、安全响应头、一键清除学习数据）+ **自带 API Key（BYOK）国内厂商预设与本机 token/费用统计** + 顶部返回键 + MCP + 14 项测试 + 规划。
 - **Phase 1（1–4 周）**：30 人 7 天体验营；Brier 自校准；学习报告图片导出；21 课（加简历/面试、Excel、写邮件、租房合同、公积金）。
 - **Phase 2（2–3 月）**：100 课；微信小程序/分享；高校、职校、企业班级版 + 教师端；接入灵数。
 - **Phase 3（6–12 月）**：10 个合作点、1000+ 学员；开放课程格式；发布「18+ 成人学习盲区」数据白皮书。

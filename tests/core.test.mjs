@@ -32,7 +32,17 @@ import {
   screenGeneratedText,
   AI_LABEL,
 } from "../core/compliance.mjs";
-import { saveLlmConfig, readSavedConfig, llmConfigFile } from "../core/llm.mjs";
+import {
+  saveLlmConfig,
+  readSavedConfig,
+  llmConfigFile,
+  llmUsageFile,
+  getProvider,
+  publicProviders,
+  getUsageSummary,
+  clearLlmUsage,
+  computeCost,
+} from "../core/llm.mjs";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -330,13 +340,16 @@ test("大模型接入：OpenAI 兼容接口下的合并/追问/教练/质检，�
   });
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
   const port = srv.address().port;
-  const envKeys = ["LINGJING_LLM_BASE_URL", "LINGJING_LLM_MODEL", "LINGJING_LLM_API_KEY", "LINGJING_LIBRARY_FILE"];
+  const envKeys = ["LINGJING_LLM_BASE_URL", "LINGJING_LLM_MODEL", "LINGJING_LLM_API_KEY", "LINGJING_LIBRARY_FILE", "LINGJING_LLM_USAGE_FILE"];
   const prev = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
   const tmp = path.join(os.tmpdir(), `lingjing-llm-test-${Date.now()}.json`);
+  const tmpUsage = path.join(os.tmpdir(), `lingjing-llm-usage-${Date.now()}.json`);
   process.env.LINGJING_LLM_BASE_URL = `http://127.0.0.1:${port}/v1`;
   process.env.LINGJING_LLM_MODEL = "mock-model";
   process.env.LINGJING_LLM_API_KEY = "test-key";
   process.env.LINGJING_LIBRARY_FILE = tmp;
+  process.env.LINGJING_LLM_USAGE_FILE = tmpUsage;
+  clearLlmUsage();
   try {
     await contributeToLibrary({ title: "包饺子", author: "小王", at: "2026-12-24T08:00:00.000Z", useLLM: false, card: { oneLine: "把馅包进面皮里煮熟", steps: ["和面醒面", "调肉馅", "擀皮", "包好下锅煮"], pitfalls: ["皮别擀太薄"], example: "" } });
     const merged = await contributeToLibrary({ title: "包饺子", author: "小李", at: "2026-12-24T09:00:00.000Z", card: { oneLine: "把馅包进面皮里煮熟", steps: ["和面醒二十分钟", "擀成中间厚边上薄的圆皮", "下锅煮到浮起来"], pitfalls: ["馅别放太多"], example: "上次包白菜猪肉馅一个都没破" } });
@@ -358,12 +371,18 @@ test("大模型接入：OpenAI 兼容接口下的合并/追问/教练/质检，�
     const qc = await llmQualityCheck({ title: "包饺子", card: merged.entry.card });
     assert.equal(qc.ok, true);
     assert.equal(qc.flags.length, 0);
+    const usage = getUsageSummary();
+    assert.ok(usage.totals.calls >= 4, "每次成功调用都应记录本机用量");
+    assert.ok(usage.totals.totalTokens > 0);
+    assert.equal(usage.totals.cost, 0, "本机 mock 接口单价为 0");
+    assert.ok(usage.recent.every((r) => !("messages" in r) && !("text" in r)), "用量记录不得保存对话内容");
   } finally {
     for (const k of envKeys) {
       if (prev[k] === undefined) delete process.env[k];
       else process.env[k] = prev[k];
     }
     try { fs.unlinkSync(tmp); } catch {}
+    try { fs.unlinkSync(tmpUsage); } catch {}
     await new Promise((r) => srv.close(r));
   }
 });
@@ -494,6 +513,87 @@ test("合规护栏：外部接口校验、外发 PII 脱敏、规则质检兜底
   } finally {
     if (prevCfg === undefined) delete process.env.LINGJING_LLM_CONFIG;
     else process.env.LINGJING_LLM_CONFIG = prevCfg;
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+  }
+});
+
+test("自带 API Key（BYOK）：外部接口必须填自己的 Key、换厂商不沿用旧 Key、单价校验", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lingjing-byok-"));
+  const prevCfg = process.env.LINGJING_LLM_CONFIG;
+  process.env.LINGJING_LLM_CONFIG = path.join(dir, "llm.json");
+  try {
+    assert.throws(
+      () => saveLlmConfig({
+        enabled: true,
+        provider: "aliyun",
+        baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        model: "qwen3.5-35b-a3b",
+        confirmExternal: true,
+      }),
+      (err) => err.code === "NEED_API_KEY",
+      "外部接口没有自己的 Key 应拒绝保存",
+    );
+    const saved = saveLlmConfig({
+      enabled: true,
+      provider: "aliyun",
+      baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      model: "qwen3.5-35b-a3b",
+      apiKey: "sk-aliyun-test",
+      priceIn: 0.4,
+      priceOut: 3.2,
+      confirmExternal: true,
+    });
+    assert.equal(saved.provider, "aliyun");
+    assert.equal(saved.priceIn, 0.4);
+    assert.equal(saved.priceOut, 3.2);
+    // 换到另一家厂商：即使带了同意，也不能把阿里云的旧 Key 发给火山方舟
+    assert.throws(
+      () => saveLlmConfig({
+        enabled: true,
+        provider: "volcano",
+        baseUrl: "https://ark.cn-beijing.volces.com/api/v3",
+        model: "doubao-seed-2.1-lite",
+        confirmExternal: true,
+      }),
+      (err) => err.code === "NEED_API_KEY",
+      "换厂商不能沿用旧 Key",
+    );
+    assert.throws(
+      () => saveLlmConfig({
+        enabled: true,
+        provider: "aliyun",
+        baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        model: "qwen3.5-35b-a3b",
+        apiKey: "sk-aliyun-test",
+        priceIn: -1,
+        confirmExternal: true,
+      }),
+      (err) => err.code === "INVALID_PRICE",
+    );
+    assert.equal(getProvider("aliyun").needsKey, true);
+    assert.ok(publicProviders().some((p) => p.id === "volcano"));
+    assert.ok(publicProviders().every((p) => p.id === "local" || p.needsKey === true));
+  } finally {
+    if (prevCfg === undefined) delete process.env.LINGJING_LLM_CONFIG;
+    else process.env.LINGJING_LLM_CONFIG = prevCfg;
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+  }
+});
+
+test("用量估算：按用户填写的单价计算；未填单价不估算；只删本机统计文件", () => {
+  assert.equal(computeCost(1_000_000, 1_000_000, 0.4, 3.2), 3.6);
+  assert.equal(computeCost(1000, 500, null, null), null);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lingjing-usage-"));
+  const prevUsage = process.env.LINGJING_LLM_USAGE_FILE;
+  process.env.LINGJING_LLM_USAGE_FILE = path.join(dir, "llm-usage.json");
+  try {
+    fs.writeFileSync(llmUsageFile(), JSON.stringify({ version: 1, totals: { calls: 1 }, days: {}, recent: [] }));
+    assert.equal(clearLlmUsage(), true);
+    assert.equal(fs.existsSync(llmUsageFile()), false);
+    assert.equal(getUsageSummary().totals.calls, 0);
+  } finally {
+    if (prevUsage === undefined) delete process.env.LINGJING_LLM_USAGE_FILE;
+    else process.env.LINGJING_LLM_USAGE_FILE = prevUsage;
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
   }
 });

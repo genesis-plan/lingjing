@@ -297,24 +297,42 @@
       <button id="btn-card-learned" class="primary big" type="button">我学会了，讲给学伴听</button>
     </section>
 
-    <!-- 模型设置：可选的大模型增强 -->
+    <!-- 模型设置：可选的大模型增强（默认本地模型；外部接口为自带 API Key） -->
     <section id="screen-llm" class="card hidden">
       <div class="row between top-row">
-        <div class="kicker">模型设置 · 可选增强</div>
+        <div class="kicker">模型设置 · 自带 API Key（BYOK）</div>
         <button id="btn-back-llm" class="ghost back-btn" type="button">← 返回首页</button>
       </div>
-      <h2>接入大模型，让学伴更懂你</h2>
-      <p class="hint">不接入也能完整使用：评分、复习排期和技能库合并都由本地规则完成。接入后，学伴会在这些地方更强：对比合并同一个技能、按你没讲到的维度追问、复述后做启发式点拨、给技能库做体检。默认自动使用本机 Ollama 模型，零费用、数据不出这台电脑；也可以填你自己已有的 OpenAI 兼容接口。</p>
+      <h2>自带 API Key，接入国内大模型</h2>
+      <p class="hint">不接入也能完整使用：评分、复习排期和技能库合并都由本地规则完成。接入后，学伴会在这些地方更强：对比合并同一个技能、按你没讲到的维度追问、复述后做启发式点拨、给技能库做体检。默认自动使用本机模型，零费用、数据不出这台电脑；也可以选择国内厂商，填<b>你自己的 API Key</b> 直连官方接口。</p>
+      <div class="compliance-box byok-box">
+        <h3>为什么这样最稳</h3>
+        <p class="hint">本软件只提供本地调用功能：<b>不经手费用、不代收、不转售 API</b>。你的 API Key 只保存在本机 <code>data/config/llm.json</code>，界面只显示掩码；调用费用由模型厂商按量直接向你收取，本软件只在本机记 token 数和估算费用（不保存对话内容）。</p>
+      </div>
       <div class="llm-status-box"><span id="llm-status-dot" class="dot"></span><span id="llm-status">正在检查……</span></div>
+      <label class="field-label" for="llm-provider">模型来源</label>
+      <select id="llm-provider" class="text-input"></select>
+      <p class="hint-line"><span id="llm-provider-note"></span> <a id="llm-console-link" class="inline-link" href="#" target="_blank" rel="noopener" hidden>去厂商控制台创建 / 查看 API Key →</a></p>
       <label class="check-row"><input id="llm-enabled" type="checkbox" /> 启用大模型增强</label>
-      <label class="field-label" for="llm-base">接口地址（OpenAI 兼容，本地 Ollama 为 http://127.0.0.1:11434/v1）</label>
+      <label class="field-label" for="llm-base">接口地址（OpenAI 兼容；外部接口必须 https）</label>
       <input id="llm-base" class="text-input" type="text" placeholder="http://127.0.0.1:11434/v1" autocomplete="off" />
-      <label class="field-label" for="llm-model">模型名</label>
-      <input id="llm-model" class="text-input" type="text" placeholder="例如 qwen2.5:3b" autocomplete="off" />
-      <label class="field-label" for="llm-key">API Key（本地模型不用填；已保存过则留空表示不改）</label>
-      <input id="llm-key" class="text-input" type="password" placeholder="可选" autocomplete="off" />
+      <label class="field-label" for="llm-model">模型名（预设值只作示例，可按控制台实际模型名修改）</label>
+      <input id="llm-model" class="text-input" type="text" placeholder="例如 qwen2.5:3b / qwen3.5-35b-a3b" autocomplete="off" />
+      <label class="field-label" for="llm-key">你自己的 API Key（只存本机，不上传；本地模型不用填；已保存则留空不改）</label>
+      <input id="llm-key" class="text-input" type="password" placeholder="本地模型不用填；外部接口必填" autocomplete="off" />
+      <div class="row wrap price-row">
+        <div class="price-field">
+          <label class="field-label" for="llm-price-in">输入单价（元 / 百万 tokens）</label>
+          <input id="llm-price-in" class="text-input" type="number" min="0" step="0.01" placeholder="例如 0.4" />
+        </div>
+        <div class="price-field">
+          <label class="field-label" for="llm-price-out">输出单价（元 / 百万 tokens）</label>
+          <input id="llm-price-out" class="text-input" type="number" min="0" step="0.01" placeholder="例如 3.2" />
+        </div>
+      </div>
+      <p class="hint-line">单价只用于本机估算费用，以厂商官网/账单为准；本地模型填 0；不知道可留空（只统计 token，不估算金额）。</p>
       <div id="llm-external-box" class="external-box" hidden>
-        <p class="external-warning">⚠ 你填的是外部接口：保存并启用后，你输入的原话、复述文本、技能卡会发送给该服务商；接口必须使用 https。发送前会自动脱敏手机号、身份证号、银行卡号、邮箱，但请不要输入密码、密钥等敏感信息。</p>
+        <p class="external-warning">⚠ 你选的是外部接口（自带 API Key 直连）：保存并启用后，你输入的原话、复述文本、技能卡会直接发送给该服务商；接口必须使用 https。本软件不经手费用、不代收、不转售 API；发送前会自动脱敏手机号、身份证号、银行卡号、邮箱，但请不要输入密码、密钥等敏感信息。</p>
         <label class="check-row"><input id="llm-external-ack" type="checkbox" /> 我已知晓并同意使用外部接口（数据将离开本机）</label>
       </div>
       <div class="row wrap">
@@ -324,13 +342,24 @@
       <p id="llm-msg" class="hint-line"></p>
 
       <div class="compliance-box">
+        <h3>本机调用统计（估算，不保存对话内容）</h3>
+        <p id="llm-usage-summary" class="hint">还没有调用记录。</p>
+        <div id="llm-usage-recent" class="usage-list"></div>
+        <div class="row wrap">
+          <button id="btn-llm-usage-refresh" class="ghost" type="button">刷新统计</button>
+          <button id="btn-llm-usage-clear" class="ghost" type="button">清除调用统计</button>
+        </div>
+      </div>
+
+      <div class="compliance-box">
         <h3>AI 使用与合规须知</h3>
         <ul class="compliance-list">
+          <li><b>自带 Key · 不经手费用：</b>外部接口只接受你自己的 API Key 直连服务商；本软件不代收、不转售、不做 API 中转，也不向任何人提供你的 Key。</li>
           <li><b>AI 内容会标注：</b>大模型生成的追问、点拨、合并与质检结果统一标「AI 辅助生成 · 仅供参考」；评分、掌握度、复习排期由确定性规则计算，AI 不改分。</li>
           <li><b>默认本地优先：</b>本机模型零费用、数据不出这台电脑；只有你主动填写并同意使用外部接口时，内容才会发送给服务商（且必须 https）。</li>
           <li><b>规则兜底：</b>技能卡先用确定性规则检查手机号、身份证、银行卡、邮箱、广告引流与高风险断言，再叠加模型语义体检。</li>
           <li><b>18+ 自学工具：</b>不是培训机构、不是 AI 情感陪伴或心理咨询，不提供医疗诊断、用药、法律或投资建议。</li>
-          <li><b>你的数据你做主：</b>学习档案只存在本机 data/learners/，可随时一键清除。</li>
+          <li><b>你的数据你做主：</b>学习档案只存在本机 data/learners/，可随时一键清除；调用统计也可单独清除。</li>
         </ul>
         <div class="row wrap">
           <button id="btn-privacy-clear" class="ghost" type="button">清除我的学习数据</button>

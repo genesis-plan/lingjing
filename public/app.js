@@ -556,7 +556,7 @@ async function openOverall() {
   }
 }
 
-/* ============ 模型设置 ============ */
+/* ============ 模型设置（本地模型 / 自带 API Key） ============ */
 
 function looksLocalUrl(raw) {
   try {
@@ -576,17 +576,109 @@ function updateExternalBox() {
   return external;
 }
 
+function providerList() {
+  return Array.isArray(state.llmProviders) ? state.llmProviders : [];
+}
+
+function currentProvider() {
+  const id = $("llm-provider").value;
+  return providerList().find((p) => p.id === id) || null;
+}
+
+function fmtTokens(n) {
+  return Number(n || 0).toLocaleString("zh-CN");
+}
+
+function fmtCny(n) {
+  if (n === null || n === undefined || !Number.isFinite(Number(n))) return null;
+  const v = Number(n);
+  if (v === 0) return "¥0";
+  if (v < 0.01) return "¥" + v.toFixed(6).replace(/0+$/, "").replace(/\.$/, "");
+  return "¥" + v.toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
+}
+
+function renderProviderNote(p) {
+  $("llm-provider-note").textContent = p?.priceNote || "";
+  const link = $("llm-console-link");
+  if (p?.consoleUrl) {
+    link.href = p.consoleUrl;
+    link.hidden = false;
+  } else {
+    link.hidden = true;
+    link.removeAttribute("href");
+  }
+}
+
+function renderProviderOptions(selectedId) {
+  const sel = $("llm-provider");
+  const list = providerList();
+  sel.innerHTML = list.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("");
+  if (selectedId && !list.some((p) => p.id === selectedId)) {
+    const o = document.createElement("option");
+    o.value = selectedId;
+    o.textContent = selectedId;
+    sel.appendChild(o);
+  }
+  sel.value = selectedId || list[0]?.id || "local";
+}
+
+function applyProviderPreset(providerId, { fillModel = true } = {}) {
+  const p = providerList().find((x) => x.id === providerId);
+  if (!p) return;
+  $("llm-base").value = p.baseUrl || "";
+  if (fillModel) $("llm-model").value = p.defaultModel || "";
+  $("llm-price-in").value = p.priceIn === null || p.priceIn === undefined ? "" : String(p.priceIn);
+  $("llm-price-out").value = p.priceOut === null || p.priceOut === undefined ? "" : String(p.priceOut);
+  $("llm-key").placeholder = p.needsKey ? "你自己的 API Key（只存本机）" : "本地模型不用填";
+  renderProviderNote(p);
+  updateExternalBox();
+}
+
 function renderLlmStatus(s) {
   const dot = $("llm-status-dot");
   dot.classList.toggle("on", Boolean(s.enabled));
   dot.classList.toggle("off", !s.enabled);
   if (s.enabled) {
-    const where = s.dataLeavesDevice ? "外部接口 · 数据会发送给服务商" : "本地 · 数据不出这台电脑";
+    const where = s.dataLeavesDevice ? "外部接口 · 自带 Key 直连服务商 · 费用直付厂商" : "本地 · 数据不出这台电脑";
     $("llm-status").textContent = `已接入 · ${s.sourceLabel} · ${s.modelLabel || s.model} · ${where}`;
   } else if (s.localAvailable) {
     $("llm-status").textContent = `未启用 · 本机检测到模型 ${s.localModelLabel || s.localModel}，勾选启用即可`;
   } else {
-    $("llm-status").textContent = "未接入 · 没检测到本机模型；可在下面填写你已有的兼容接口";
+    $("llm-status").textContent = "未接入 · 没检测到本机模型；可选择国内厂商并填写你自己的 API Key";
+  }
+}
+
+function renderUsage(usage) {
+  const sum = $("llm-usage-summary");
+  const listEl = $("llm-usage-recent");
+  listEl.innerHTML = "";
+  if (!usage || !usage.totals) {
+    sum.textContent = "还没有调用记录。";
+    return;
+  }
+  const t = usage.totals;
+  const today = usage.today || {};
+  const costLabel = (x) => {
+    if (!x || !x.calls) return "¥0";
+    if (x.unpricedCalls > 0 && !x.cost) return "未填单价，未估算";
+    return fmtCny(x.cost) || "未填单价";
+  };
+  sum.textContent = `今日 ${today.calls || 0} 次 / ${fmtTokens(today.totalTokens)} tokens / 估算 ${costLabel(today)}；累计 ${t.calls || 0} 次 / ${fmtTokens(t.totalTokens)} tokens / 估算 ${costLabel(t)}${t.unpricedCalls ? `（${t.unpricedCalls} 次未填单价）` : ""}`;
+  const recent = Array.isArray(usage.recent) ? usage.recent : [];
+  for (const rec of recent) {
+    const div = document.createElement("div");
+    div.className = "usage-item";
+    const time = rec.at ? new Date(rec.at).toLocaleString("zh-CN", { hour12: false }) : "";
+    const cost = rec.cost === null || rec.cost === undefined ? "未估算" : fmtCny(rec.cost);
+    const est = rec.estimated ? "（token 为估算）" : "";
+    div.innerHTML = `<b>${esc(rec.model || "模型")}</b><span>${esc(time)}</span><span>输入 ${fmtTokens(rec.promptTokens)} / 输出 ${fmtTokens(rec.completionTokens)} tokens</span><span>估算 ${esc(cost)}${est}</span>`;
+    listEl.appendChild(div);
+  }
+  if (!recent.length) {
+    const p = document.createElement("p");
+    p.className = "hint-line";
+    p.textContent = usage.note || "只在本机记录 token 数与估算费用，不保存对话内容。";
+    listEl.appendChild(p);
   }
 }
 
@@ -597,14 +689,21 @@ async function openLlm() {
   try {
     const s = await api("/api/llm");
     state.llm = s;
+    state.llmProviders = Array.isArray(s.providers) ? s.providers : [];
     renderLlmStatus(s);
+    renderProviderOptions(s.provider || "local");
+    const p = currentProvider();
     $("llm-enabled").checked = Boolean(s.enabled);
-    $("llm-base").value = s.baseUrl || "http://127.0.0.1:11434/v1";
+    $("llm-base").value = s.baseUrl || p?.baseUrl || "http://127.0.0.1:11434/v1";
     $("llm-model").value = s.model || "";
+    $("llm-price-in").value = s.priceIn === null || s.priceIn === undefined ? "" : String(s.priceIn);
+    $("llm-price-out").value = s.priceOut === null || s.priceOut === undefined ? "" : String(s.priceOut);
     $("llm-key").value = "";
-    $("llm-key").placeholder = s.hasKey ? `已保存（${s.keyMasked}），留空不改` : "可选，本地模型不用填";
+    $("llm-key").placeholder = s.hasKey ? `已保存（${s.keyMasked}），留空不改` : (s.external ? "你自己的 API Key（只存本机）" : "本地模型不用填");
     $("llm-external-ack").checked = Boolean(s.external && s.externalAck);
+    renderProviderNote(p);
     updateExternalBox();
+    renderUsage(s.usage);
     $("llm-msg").textContent = s.localAvailable && !s.model ? `本机可用模型：${(s.localModels || []).join("、")}` : "";
   } catch (err) {
     $("llm-msg").textContent = err.message;
@@ -618,6 +717,8 @@ async function saveLlm() {
     $("llm-msg").textContent = "外部接口需要先勾选「我已知晓并同意使用外部接口」才能保存。";
     return;
   }
+  const inRaw = $("llm-price-in").value.trim();
+  const outRaw = $("llm-price-out").value.trim();
   const btn = $("btn-llm-save");
   btn.disabled = true;
   btn.textContent = "正在保存并测试……";
@@ -626,9 +727,12 @@ async function saveLlm() {
       method: "POST",
       body: JSON.stringify({
         enabled: $("llm-enabled").checked,
+        provider: $("llm-provider").value,
         baseUrl,
         model: $("llm-model").value.trim(),
         apiKey: $("llm-key").value,
+        priceIn: inRaw === "" ? null : Number(inRaw),
+        priceOut: outRaw === "" ? null : Number(outRaw),
         confirmExternal: $("llm-external-ack").checked,
       }),
     });
@@ -637,11 +741,14 @@ async function saveLlm() {
     $("llm-key").value = "";
     if (data.status.hasKey) $("llm-key").placeholder = `已保存（${data.status.keyMasked}），留空不改`;
     $("llm-external-ack").checked = Boolean(data.status.external && data.status.externalAck);
+    if (data.status.provider) $("llm-provider").value = data.status.provider;
+    renderProviderNote(currentProvider());
     updateExternalBox();
+    renderUsage(data.status.usage);
     if (!data.status.enabled) {
       $("llm-msg").textContent = "已保存：大模型增强已关闭，产品按本地规则运行。";
     } else if (data.test?.ok) {
-      $("llm-msg").textContent = `已保存并连通：${data.status.modelLabel || data.status.model}（${data.test.ms} 毫秒）${data.status.dataLeavesDevice ? " · 当前使用外部接口" : " · 数据不出本机"}`;
+      $("llm-msg").textContent = `已保存并连通：${data.status.modelLabel || data.status.model}（${data.test.ms} 毫秒）· ${data.status.billingLabel}`;
     } else if (data.test) {
       $("llm-msg").textContent = `已保存，但连接测试没通过：${data.test.error}`;
     } else {
@@ -681,11 +788,36 @@ async function testLlm() {
   try {
     const r = await api("/api/llm/test", { method: "POST", body: JSON.stringify({}) });
     $("llm-msg").textContent = r.ok ? `连接正常：${r.modelLabel || r.model}（${r.ms} 毫秒）` : `没连通：${r.error}`;
+    if (r.usage) renderUsage(r.usage);
   } catch (err) {
     $("llm-msg").textContent = err.message;
   } finally {
     btn.disabled = false;
     btn.textContent = "只测试当前配置";
+  }
+}
+
+async function refreshLlmUsage() {
+  try {
+    const s = await api("/api/llm");
+    state.llm = s;
+    renderUsage(s.usage);
+    $("llm-msg").textContent = "已刷新本机调用统计。";
+  } catch (err) {
+    $("llm-msg").textContent = err.message;
+  }
+}
+
+async function clearLlmUsageFromUI() {
+  const ok = window.confirm("确定清除本机的调用统计吗？\n\n只会删除本机的调用次数、token 数与估算费用记录；不会删除学习档案或技能库。");
+  if (!ok) return;
+  try {
+    const r = await api("/api/llm/usage/clear", { method: "POST", body: JSON.stringify({}) });
+    if (state.llm) state.llm.usage = r.usage;
+    renderUsage(r.usage);
+    $("llm-msg").textContent = "已清除本机调用统计。";
+  } catch (err) {
+    $("llm-msg").textContent = err.message;
   }
 }
 
@@ -763,6 +895,13 @@ function init() {
   $("btn-back-llm").addEventListener("click", () => show("home"));
   $("btn-llm-save").addEventListener("click", saveLlm);
   $("btn-llm-test").addEventListener("click", testLlm);
+  $("btn-llm-usage-refresh").addEventListener("click", refreshLlmUsage);
+  $("btn-llm-usage-clear").addEventListener("click", clearLlmUsageFromUI);
+  $("llm-provider").addEventListener("change", () => {
+    $("llm-external-ack").checked = false;
+    $("llm-key").value = "";
+    applyProviderPreset($("llm-provider").value);
+  });
   $("btn-privacy-clear").addEventListener("click", clearPrivacy);
   $("llm-base").addEventListener("input", () => {
     updateExternalBox();
