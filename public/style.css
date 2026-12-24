@@ -122,3 +122,66 @@ textarea:focus { outline: none; border-color: var(--brand); }
   .name { font-size: 21px; }
   .tag { font-size: 14px; letter-spacing: 1px; }
 }
+
+/* ===== 首页两个选择 ===== */
+.brand-btn {
+  border: 0; background: transparent; padding: 0; color: inherit; font: inherit;
+  text-align: left; cursor: pointer;
+}
+.brand-text { display: flex; flex-direction: column; line-height: 1.35; }
+.brand-text .name, .brand-text .tag { display: block; }
+
+.home h1 { font-size: 34px; margin-bottom: 6px; }
+.home-choices { display: flex; flex-direction: column; gap: 16px; margin: 18px 0 6px; }
+.choice-card {
+  display: flex; align-items: flex-start; gap: 14px; width: 100%; text-align: left;
+  border: 2px solid var(--line); border-radius: 18px; padding: 18px 16px; cursor: pointer;
+  transition: transform 0.12s, box-shadow 0.12s; font: inherit; color: inherit;
+}
+.choice-card:hover { transform: translateY(-2px); box-shadow: 0 8px 18px rgba(70, 55, 25, 0.1); }
+.choice-card.learn { background: #f3f7f2; border-color: #bcd6c4; }
+.choice-card.teach { background: #fdf3e8; border-color: #e9c9a8; }
+.choice-emoji {
+  flex: 0 0 auto; width: 56px; height: 56px; border-radius: 16px; display: grid; place-items: center;
+  font-size: 34px; line-height: 1; background: #fff; border: 1px solid var(--line);
+}
+.choice-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.choice-title { font-size: 26px; font-weight: 800; color: var(--ink); }
+.choice-desc { font-size: 18px; color: var(--muted); line-height: 1.6; }
+.choice-cta { font-size: 19px; font-weight: 700; color: var(--brand); margin-top: 4px; }
+.choice-card.teach .choice-cta { color: #9a4b22; }
+.home-foot { margin: 16px 0 0; text-align: center; color: var(--muted); font-size: 15px; }
+
+/* ===== 传授技能 ===== */
+.top-row { margin-bottom: 2px; }
+.link-btn {
+  border: 0; background: none; color: var(--muted); font-size: 17px; padding: 6px 4px;
+  text-decoration: underline; font: inherit;
+}
+.field-label { display: block; font-size: 19px; font-weight: 700; margin: 14px 0 8px; color: var(--brand-dark); }
+#teach-text { min-height: 340px; }
+.text-input {
+  width: 100%; border: 2px solid var(--line); border-radius: 14px; padding: 14px 16px;
+  font: inherit; font-size: 22px; background: #fff; color: var(--ink); min-height: 58px;
+}
+.text-input:focus { outline: none; border-color: var(--brand); }
+.suggest-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 18px; }
+.suggest-chips button {
+  border: 2px solid var(--line); background: #fff; border-radius: 999px; padding: 8px 14px; font-size: 17px;
+}
+.suggest-chips button:hover { border-color: var(--brand); }
+
+.card-sheet { background: #fbf8f1; border: 1px dashed #d9c9a8; border-radius: 16px; padding: 16px 18px; margin: 6px 0 14px; }
+.card-oneline { font-size: 22px; font-weight: 700; margin: 0 0 6px; color: var(--brand-dark); }
+.steps-list { margin: 0; padding-left: 1.3em; }
+.steps-list li { margin-bottom: 6px; font-size: 20px; }
+.card-example { margin: 0; font-size: 20px; }
+
+.modal-h3 { margin: 18px 0 6px; font-size: 20px; color: var(--brand-dark); }
+.muted-p { color: var(--muted); font-size: 18px; margin: 14px 0 0; }
+
+@media (max-width: 480px) {
+  .home h1 { font-size: 28px; }
+  .choice-title { font-size: 24px; }
+  .choice-desc { font-size: 17px; }
+}

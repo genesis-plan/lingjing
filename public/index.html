@@ -9,22 +9,56 @@
 <body>
   <main class="app">
     <header class="top">
-      <div class="brand">
+      <button class="brand brand-btn" id="btn-home" type="button" aria-label="回到首页">
         <span class="logo" aria-hidden="true">灵</span>
-        <div>
-          <div class="name">灵境 · 智能学伴</div>
-          <div class="tag">学一点 · 讲一遍 · 会了才算</div>
-        </div>
-      </div>
+        <span class="brand-text">
+          <span class="name">灵境 · 智能学伴</span>
+          <span class="tag">学一点 · 讲一遍 · 会了才算</span>
+        </span>
+      </button>
       <button id="btn-report" class="ghost" type="button">我的学习</button>
     </header>
 
-    <section id="screen-loading" class="card">
+    <!-- 首页：两个选择 -->
+    <section id="screen-home" class="card home">
+      <div class="kicker">你好，今天想做哪件事？</div>
+      <h1>学一门本事，或者，把你会的教出去</h1>
+      <p class="hook">两条路都只做一件事：用自己的话讲清楚。</p>
+
+      <div class="home-choices">
+        <button id="btn-mode-learn" class="choice-card learn" type="button">
+          <span class="choice-emoji" aria-hidden="true">📚</span>
+          <span class="choice-body">
+            <span class="choice-title">学习技能</span>
+            <span class="choice-desc">学一课 3–5 分钟的小技能，学完讲给学伴听，拿盲区报告，按遗忘曲线复习。</span>
+            <span class="choice-cta">开始学习 →</span>
+          </span>
+        </button>
+
+        <button id="btn-mode-teach" class="choice-card teach" type="button">
+          <span class="choice-emoji" aria-hidden="true">🎓</span>
+          <span class="choice-body">
+            <span class="choice-title">传授你的技能</span>
+            <span class="choice-desc">把你会的讲给学伴听：它检查五个维度、追问缺口，帮你整理成一张技能卡。</span>
+            <span class="choice-cta">开始传授 →</span>
+          </span>
+        </button>
+      </div>
+
+      <p class="home-foot">不用登录 · 不上传 · 学习记录只存在你自己的电脑上</p>
+    </section>
+
+    <!-- 学习技能：加载 -->
+    <section id="screen-loading" class="card hidden">
       <p class="loading">正在准备今天的课……</p>
     </section>
 
+    <!-- 学习技能：学 -->
     <section id="screen-learn" class="card hidden">
-      <div class="kicker" id="lesson-kicker"></div>
+      <div class="row between top-row">
+        <div class="kicker" id="lesson-kicker"></div>
+        <button id="btn-back-home-learn" class="link-btn" type="button">← 换一个</button>
+      </div>
       <h1 id="lesson-title"></h1>
       <p class="hook" id="lesson-hook"></p>
       <p class="goal" id="lesson-goal"></p>
@@ -33,6 +67,7 @@
       <button id="btn-learned" class="primary big" type="button">学完了，我来讲给学伴听</button>
     </section>
 
+    <!-- 学习技能：讲 -->
     <section id="screen-explain" class="card hidden">
       <div class="kicker" id="explain-kicker"></div>
       <h2>轮到你讲给学伴听</h2>
@@ -55,6 +90,7 @@
       <p class="error" id="explain-error"></p>
     </section>
 
+    <!-- 学习技能：报 -->
     <section id="screen-report" class="card hidden">
       <div class="kicker">学伴的反馈</div>
       <h2 id="report-title"></h2>
@@ -89,6 +125,86 @@
       <div class="row wrap">
         <button id="btn-retry" class="ghost big" type="button">再讲一遍</button>
         <button id="btn-next" class="primary big" type="button">学下一课</button>
+      </div>
+    </section>
+
+    <!-- 传授技能：起名字 -->
+    <section id="screen-teach-start" class="card hidden">
+      <div class="kicker">传授你的技能</div>
+      <h1>把你会的，教给学伴</h1>
+      <p class="hint">不用写教程。选一门你熟悉的技能，待会儿用自己的话讲一遍，学伴帮你整理成一张技能卡。</p>
+      <label class="field-label" for="teach-title">你想传授什么技能？</label>
+      <input id="teach-title" class="text-input" type="text" maxlength="40" placeholder="比如：包饺子、修自行车、Excel 透视表、哄娃睡觉……" autocomplete="off" />
+      <div class="suggest-chips" id="teach-suggest">
+        <button type="button" data-skill="包饺子">包饺子</button>
+        <button type="button" data-skill="修自行车补胎">修自行车补胎</button>
+        <button type="button" data-skill="Excel 透视表">Excel 透视表</button>
+        <button type="button" data-skill="给手机照片备份">给手机照片备份</button>
+      </div>
+      <button id="btn-teach-start" class="primary big" type="button">下一步，开始传授</button>
+      <p class="error" id="teach-start-error"></p>
+    </section>
+
+    <!-- 传授技能：讲 -->
+    <section id="screen-teach-write" class="card hidden">
+      <div class="kicker" id="teach-write-kicker">传授你的技能</div>
+      <h2 id="teach-write-title"></h2>
+      <p class="hint">想像你正在教一个完全没基础的新手。把这四件事讲清楚就够了，不用华丽，讲大白话。</p>
+      <ul class="prompt-list">
+        <li><b>是什么：</b>用一句话说清这门技能到底是什么</li>
+        <li><b>怎么做：</b>按顺序说，先……然后……最后……</li>
+        <li><b>容易错的地方：</b>新手最容易在哪儿出错？怎么躲开？</li>
+        <li><b>为什么 / 举个例子：</b>为什么要这么做，或者举一个你身边的例子</li>
+      </ul>
+      <textarea id="teach-text" rows="9" placeholder="比如：包饺子，说白了就是……先……然后……注意千万别……比如上次……"></textarea>
+      <div class="row">
+        <button id="btn-voice-teach" class="ghost" type="button" hidden>🎤 说话输入</button>
+        <span id="voice-tip-teach" class="voice-tip"></span>
+      </div>
+      <button id="btn-teach-submit" class="primary big" type="button">讲完了，生成技能卡</button>
+      <p class="error" id="teach-error"></p>
+      <button id="btn-teach-write-back" class="link-btn" type="button">← 换个技能</button>
+    </section>
+
+    <!-- 传授技能：技能卡 -->
+    <section id="screen-teach-card" class="card hidden">
+      <div class="kicker">学伴整理的技能卡</div>
+      <h2 id="card-title"></h2>
+      <p class="grade" id="card-grade"></p>
+      <p class="summary" id="card-summary"></p>
+
+      <div class="card-sheet">
+        <p class="card-oneline" id="card-oneline"></p>
+
+        <div class="report-block" id="card-steps-wrap">
+          <h3>关键步骤</h3>
+          <ol id="card-steps" class="steps-list"></ol>
+        </div>
+
+        <div class="report-block" id="card-pitfalls-wrap">
+          <h3>避坑提醒</h3>
+          <ul id="card-pitfalls" class="missing"></ul>
+        </div>
+
+        <div class="report-block" id="card-example-wrap">
+          <h3>场景 / 例子</h3>
+          <p id="card-example" class="card-example"></p>
+        </div>
+      </div>
+
+      <div class="report-block">
+        <h3>学伴还想问你</h3>
+        <ol id="card-probes" class="probes"></ol>
+      </div>
+
+      <div class="review-box">
+        <span id="card-completeness"></span>
+        <span id="card-dimensions"></span>
+      </div>
+
+      <div class="row wrap">
+        <button id="btn-teach-again" class="ghost big" type="button">再补充一遍</button>
+        <button id="btn-teach-done" class="primary big" type="button">回到首页</button>
       </div>
     </section>
 

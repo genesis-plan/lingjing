@@ -13,6 +13,7 @@ import {
   publicLesson,
 } from "../core/engine.mjs";
 import { newState } from "../core/store.mjs";
+import { evaluateTeach } from "../core/teach.mjs";
 
 const NOW = new Date("2026-12-24T08:00:00Z");
 
@@ -132,4 +133,27 @@ test("课程内容完整性：7 课、每课有要点/误区/追问", () => {
       assert.ok(Array.isArray(kp.keywords) && kp.keywords.length >= 1);
     }
   }
+});
+
+test("传授技能：五维评估、缺口追问、从原话摘出技能卡", () => {
+  const full = evaluateTeach({
+    title: "包饺子",
+    text: "包饺子说白了就是和面、拌馅、包起来再煮。首先先把面和好醒着，然后调肉馅，接着把皮擀圆，最后包好下锅煮。注意千万别把皮擀太薄，容易破。因为煮的时候水沸腾会破皮，所以要留一点厚度。比如上次我包白菜猪肉馅，皮稍微厚一点就没破。",
+  });
+  assert.equal(full.completeness, 1);
+  assert.equal(full.missing.length, 0);
+  assert.ok(full.card.steps.length >= 2);
+  assert.ok(full.card.pitfalls.length >= 1);
+  assert.ok(full.card.example.includes("上次"));
+
+  const partial = evaluateTeach({
+    title: "补胎",
+    text: "先找到漏气的地方，然后把内胎拉出来放水里看气泡。",
+  });
+  assert.ok(partial.missing.length >= 2);
+  assert.ok(partial.probes.length === 3);
+  assert.ok(partial.probes[0].includes("？"));
+  assert.ok(partial.completeness < 1);
+  assert.ok(partial.summary.includes("还差"));
+  assert.ok(partial.card.oneLine.length > 0);
 });

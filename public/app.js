@@ -2,11 +2,12 @@ const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const learner = params.get("learner") || "default";
 
-const state = { lesson: null, confidence: 2, lastText: "" };
+const state = { lesson: null, confidence: 2, lastText: "", teachTitle: "", lastTeach: null };
 
-const SCREENS = ["loading", "learn", "explain", "report"];
+const SCREENS = ["home", "loading", "learn", "explain", "report", "teach-start", "teach-write", "teach-card"];
 function show(name) {
   for (const s of SCREENS) $("screen-" + s).classList.toggle("hidden", s !== name);
+  window.scrollTo({ top: 0, behavior: "instant" });
 }
 
 async function api(path, options = {}) {
@@ -30,6 +31,8 @@ function fmtDate(iso) {
   const d = new Date(iso);
   return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日`;
 }
+
+/* ============ 学习技能 ============ */
 
 async function loadNext() {
   show("loading");
@@ -141,11 +144,85 @@ function bindConfidence() {
   });
 }
 
-function bindVoice() {
+/* ============ 传授你的技能 ============ */
+
+function openTeachStart() {
+  $("teach-start-error").textContent = "";
+  show("teach-start");
+  $("teach-title").focus();
+}
+
+function startTeach() {
+  const title = $("teach-title").value.trim();
+  if (title.length < 2) {
+    $("teach-start-error").textContent = "先写一下你想传授的技能名称（至少 2 个字）。";
+    return;
+  }
+  state.teachTitle = title;
+  $("teach-write-kicker").textContent = "传授你的技能 · 讲给学伴听";
+  $("teach-write-title").textContent = `「${title}」`;
+  $("teach-text").value = "";
+  $("teach-error").textContent = "";
+  show("teach-write");
+  $("teach-text").focus();
+}
+
+async function submitTeach() {
+  const text = $("teach-text").value.trim();
+  if (text.length < 8) {
+    $("teach-error").textContent = "再多讲两句吧：它是什么、怎么做、要注意什么。";
+    return;
+  }
+  const btn = $("btn-teach-submit");
+  btn.disabled = true;
+  btn.textContent = "学伴在整理技能卡……";
+  try {
+    const data = await api("/api/teach", {
+      method: "POST",
+      body: JSON.stringify({ learner, title: state.teachTitle, text }),
+    });
+    state.lastTeach = { title: state.teachTitle, text };
+    renderTeachCard(data);
+    show("teach-card");
+  } catch (err) {
+    $("teach-error").textContent = err.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "讲完了，生成技能卡";
+  }
+}
+
+function renderTeachCard(data) {
+  $("card-title").textContent = `「${data.title}」`;
+  $("card-grade").textContent = data.gradeLabel;
+  $("card-summary").textContent = data.summary;
+  $("card-oneline").textContent = data.card.oneLine || "";
+
+  const steps = data.card.steps || [];
+  $("card-steps-wrap").hidden = steps.length === 0;
+  $("card-steps").innerHTML = steps.map((s) => `<li>${esc(s)}</li>`).join("");
+
+  const pitfalls = data.card.pitfalls || [];
+  $("card-pitfalls-wrap").hidden = pitfalls.length === 0;
+  $("card-pitfalls").innerHTML = pitfalls.map((s) => `<li>${esc(s)}</li>`).join("");
+
+  const example = data.card.example || "";
+  $("card-example-wrap").hidden = !example;
+  $("card-example").textContent = example;
+
+  $("card-probes").innerHTML = (data.probes || []).map((q) => `<li>${esc(q)}</li>`).join("");
+  $("card-completeness").textContent = `学伴估计：技能卡完整度 ${Math.round(data.completeness * 100)}%`;
+  $("card-dimensions").textContent = `讲到的维度：${(data.covered || []).map((d) => d.label).join("、") || "还没有"}`;
+}
+
+/* ============ 通用：语音输入 ============ */
+
+function setupVoice(btnId, textareaId, tipId) {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) return;
-  const btn = $("btn-voice");
-  const tip = $("voice-tip");
+  const btn = $(btnId);
+  const ta = $(textareaId);
+  const tip = $(tipId);
   btn.hidden = false;
   let rec = null;
   let listening = false;
@@ -159,11 +236,11 @@ function bindVoice() {
     rec.lang = "zh-CN";
     rec.interimResults = true;
     rec.continuous = true;
-    const base = $("explain-text").value;
+    const base = ta.value;
     rec.onresult = (e) => {
       let t = "";
       for (let i = e.resultIndex; i < e.results.length; i += 1) t += e.results[i][0].transcript;
-      $("explain-text").value = base + t;
+      ta.value = base + t;
     };
     rec.onend = () => {
       listening = false;
@@ -180,30 +257,50 @@ function bindVoice() {
   });
 }
 
+/* ============ 通用：我的学习 ============ */
+
 async function openOverall() {
   try {
     const r = await api(`/api/report?learner=${encodeURIComponent(learner)}`);
     const body = $("overall-body");
-    if (!r.learnedCount) {
-      body.innerHTML = "<p>还没有学完第一课。今天开始，讲一遍就算。</p>";
+    const taught = r.taught || [];
+    if (!r.learnedCount && !taught.length) {
+      body.innerHTML = "<p>还没有学完第一课，也还没传授过技能。今天开始，讲一遍就算。</p>";
     } else {
-      const stats = [
-        [r.learnedCount, "学过的课"],
-        [r.masteredCount, "已经掌握"],
-        [r.dueCount, "今天该复习"],
-        [r.streakDays, "连续学习天数"],
-      ];
-      body.innerHTML = `
-        <div class="stat-grid">
-          ${stats.map(([n, label]) => `<div class="stat"><b>${n}</b><span>${label}</span></div>`).join("")}
-        </div>
-        <ul class="skill-list">
-          ${r.skills
-            .map(
-              (s) => `<li><span>${esc(s.title)}</span><small>掌握 ${Math.round(s.mastery * 100)}%${s.due ? " · 该复习了" : ""}</small></li>`,
-            )
-            .join("")}
-        </ul>`;
+      let html = "";
+      if (r.learnedCount) {
+        const stats = [
+          [r.learnedCount, "学过的课"],
+          [r.masteredCount, "已经掌握"],
+          [r.dueCount, "今天该复习"],
+          [r.streakDays, "连续学习天数"],
+        ];
+        html += `
+          <div class="stat-grid">
+            ${stats.map(([n, label]) => `<div class="stat"><b>${n}</b><span>${label}</span></div>`).join("")}
+          </div>
+          <ul class="skill-list">
+            ${r.skills
+              .map(
+                (s) => `<li><span>${esc(s.title)}</span><small>掌握 ${Math.round(s.mastery * 100)}%${s.due ? " · 该复习了" : ""}</small></li>`,
+              )
+              .join("")}
+          </ul>`;
+      }
+      if (taught.length) {
+        html += `
+          <h3 class="modal-h3">我传授的技能（${taught.length}）</h3>
+          <ul class="skill-list">
+            ${taught
+              .slice()
+              .reverse()
+              .map((t) => `<li><span>${esc(t.title)}</span><small>技能卡完整度 ${Math.round(t.completeness * 100)}%</small></li>`)
+              .join("")}
+          </ul>`;
+      } else {
+        html += '<p class="muted-p">还没传授过技能。回到首页选「传授你的技能」，把你会的教给学伴试试。</p>';
+      }
+      body.innerHTML = html;
     }
     $("modal-report").classList.remove("hidden");
   } catch (err) {
@@ -211,21 +308,55 @@ async function openOverall() {
   }
 }
 
+/* ============ 启动 ============ */
+
 function init() {
   bindConfidence();
-  bindVoice();
+  setupVoice("btn-voice", "explain-text", "voice-tip");
+  setupVoice("btn-voice-teach", "teach-text", "voice-tip-teach");
 
+  // 首页两个入口
+  $("btn-mode-learn").addEventListener("click", loadNext);
+  $("btn-mode-teach").addEventListener("click", openTeachStart);
+  $("btn-home").addEventListener("click", () => show("home"));
+  $("btn-back-home-learn").addEventListener("click", () => show("home"));
+
+  // 学习技能
   $("btn-learned").addEventListener("click", () => openExplain(""));
   $("btn-submit").addEventListener("click", submitExplanation);
   $("btn-retry").addEventListener("click", () => openExplain(state.lastText));
   $("btn-next").addEventListener("click", loadNext);
+
+  // 传授技能
+  $("teach-suggest").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-skill]");
+    if (!btn) return;
+    $("teach-title").value = btn.dataset.skill;
+    $("teach-start-error").textContent = "";
+  });
+  $("btn-teach-start").addEventListener("click", startTeach);
+  $("btn-teach-submit").addEventListener("click", submitTeach);
+  $("btn-teach-again").addEventListener("click", () => {
+    $("teach-text").value = state.lastTeach?.text || "";
+    $("teach-error").textContent = "";
+    show("teach-write");
+    $("teach-text").focus();
+  });
+  $("btn-teach-done").addEventListener("click", () => show("home"));
+  $("btn-teach-write-back").addEventListener("click", () => {
+    $("teach-start-error").textContent = "";
+    show("teach-start");
+  });
+
+  // 我的学习
   $("btn-report").addEventListener("click", openOverall);
   $("btn-close-report").addEventListener("click", () => $("modal-report").classList.add("hidden"));
   $("modal-report").addEventListener("click", (e) => {
     if (e.target === $("modal-report")) $("modal-report").classList.add("hidden");
   });
 
-  loadNext();
+  // 进来先停在首页，让用户选「学习技能」还是「传授你的技能」
+  show("home");
 }
 
 init();

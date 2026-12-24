@@ -16,6 +16,7 @@ import {
   overallReport,
 } from "./core/engine.mjs";
 import { loadState, saveState, sanitizeLearnerId } from "./core/store.mjs";
+import { evaluateTeach } from "./core/teach.mjs";
 
 const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const PUBLIC_DIR = path.join(ROOT, "public");
@@ -108,6 +109,38 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         ...result,
         overall: overallReport(state, lessons, now),
+      });
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/teach") {
+      const body = await readBody(req);
+      const learner = learnerFrom(url, body);
+      const title = typeof body.title === "string" ? body.title.trim() : "";
+      const text = typeof body.text === "string" ? body.text.trim() : "";
+      if (title.length < 2) return sendJson(res, 400, { error: "先写一下你想传授的技能名称" });
+      if (text.length < 8) return sendJson(res, 400, { error: "再多讲两句吧：它是什么、怎么做、要注意什么" });
+      const now = new Date();
+      const state = loadState(learner);
+      const result = evaluateTeach({ title, text });
+      const record = {
+        id: `t-${now.getTime()}`,
+        at: result.at,
+        title: result.title,
+        text,
+        completeness: result.completeness,
+        card: result.card,
+      };
+      state.taught.push(record);
+      if (state.taught.length > 200) state.taught = state.taught.slice(-200);
+      // 传授技能也算当天的一次学习，计入连续天数
+      state.history.push({ at: result.at, lessonId: "teach:" + result.title, score: result.completeness, grade: 0, confidence: 3, kind: "teach" });
+      if (state.history.length > 1000) state.history = state.history.slice(-1000);
+      saveState(state);
+      return sendJson(res, 200, {
+        ...result,
+        id: record.id,
+        taughtCount: state.taught.length,
+        overall: overallReport(state, loadContent(), now),
       });
     }
 

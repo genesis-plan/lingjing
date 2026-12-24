@@ -242,5 +242,13 @@ export function overallReport(state, lessons = loadContent(), now = new Date()) 
     streakDays: calcStreak(state.history, now),
     historyCount: state.history.length,
     skills,
+    taught: (state.taught || []).map((t) => ({
+      id: t.id,
+      title: t.title,
+      at: t.at,
+      completeness: t.completeness,
+      stepCount: t.card?.steps?.length || 0,
+    })),
+    taughtCount: (state.taught || []).length,
   };
 }
