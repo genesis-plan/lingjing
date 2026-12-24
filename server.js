@@ -15,7 +15,7 @@ import {
   submitExplanation,
   overallReport,
 } from "./core/engine.mjs";
-import { loadState, saveState, sanitizeLearnerId } from "./core/store.mjs";
+import { loadState, saveState, deleteState, sanitizeLearnerId } from "./core/store.mjs";
 import { evaluateTeach } from "./core/teach.mjs";
 import {
   marketCards,
@@ -34,11 +34,30 @@ import {
 import { publicLlmStatus, saveLlmConfig, testLlmConnection, getLlmConfig, modelDisplayName } from "./core/llm.mjs";
 import { llmTeachProbes, llmCoachHint, llmQualityCheck } from "./core/agents.mjs";
 import { evaluateExplanation } from "./core/rubric.mjs";
+import {
+  AI_LABEL,
+  AI_NOTICE,
+  COMPLIANCE_UPDATED_AT,
+  validateLlmBaseUrl,
+  ruleScreenCard,
+} from "./core/compliance.mjs";
 
 const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const PUBLIC_DIR = path.join(ROOT, "public");
 const PORT = Number(process.env.PORT || 8080);
 const HOST = process.env.HOST || "127.0.0.1";
+const APP_VERSION = "2.6.0";
+const MAX_BODY_BYTES = 256 * 1024;
+
+// 安全响应头：禁止嗅探 / 禁止被第三方页面嵌入 / 只加载本站脚本 / 不泄露来源路径
+const SECURITY_HEADERS = {
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+  "X-Frame-Options": "DENY",
+  "Permissions-Policy": "camera=(), geolocation=()",
+  "Content-Security-Policy":
+    "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+};
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -53,6 +72,7 @@ const MIME = {
 function sendJson(res, status, data) {
   const body = JSON.stringify(data);
   res.writeHead(status, {
+    ...SECURITY_HEADERS,
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
   });
@@ -62,17 +82,23 @@ function sendJson(res, status, data) {
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let size = 0;
+    let tooLarge = false;
     const chunks = [];
     req.on("data", (c) => {
       size += c.length;
-      if (size > 1024 * 1024) {
-        reject(new Error("请求太大"));
-        req.destroy();
+      if (size > MAX_BODY_BYTES) {
+        tooLarge = true;
         return;
       }
       chunks.push(c);
     });
     req.on("end", () => {
+      if (tooLarge) {
+        const err = new Error("请求内容太大（上限 256KB）");
+        err.statusCode = 413;
+        reject(err);
+        return;
+      }
       try {
         const raw = Buffer.concat(chunks).toString("utf8");
         resolve(raw ? JSON.parse(raw) : {});
@@ -82,6 +108,32 @@ function readBody(req) {
     });
     req.on("error", reject);
   });
+}
+
+/** 合并规则体检结果与大模型质检结果：规则命中的同类问题以规则为准，避免重复报 */
+function mergeQc(ruleFlags, llmQc, { always = false } = {}) {
+  const flags = [...(ruleFlags || [])];
+  for (const f of llmQc?.flags || []) {
+    if (ruleFlags.some((r) => r.type === f.type)) continue;
+    if (flags.some((x) => x.type === f.type && x.message === f.message)) continue;
+    flags.push(f);
+  }
+  if (!flags.length && !llmQc && !always) return null;
+  const ok = flags.length === 0;
+  const summary = ok
+    ? llmQc?.summary || "未发现隐私、广告或高风险表述"
+    : ruleFlags.length && !llmQc?.flags?.length
+      ? `规则检查发现 ${ruleFlags.length} 处需要留意的地方`
+      : llmQc?.summary || "发现需要留意的地方";
+  return {
+    ok,
+    flags,
+    summary,
+    checkedAt: llmQc?.checkedAt || new Date().toISOString(),
+    model: llmQc?.model || "规则检查",
+    aiGenerated: Boolean(llmQc?.aiGenerated),
+    aiLabel: AI_LABEL,
+  };
 }
 
 function learnerFrom(url, body) {
@@ -101,7 +153,54 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${HOST}:${PORT}`);
   try {
     if (req.method === "GET" && url.pathname === "/api/health") {
-      return sendJson(res, 200, { ok: true, name: "lingjing-learning-companion" });
+      return sendJson(res, 200, { ok: true, name: "lingjing-learning-companion", version: APP_VERSION });
+    }
+
+    // 合规与数据流向说明（界面 / 合规页直接读取，避免文案与代码脱节）
+    if (req.method === "GET" && url.pathname === "/api/compliance") {
+      const status = await publicLlmStatus();
+      return sendJson(res, 200, {
+        product: "灵境 · 智能学伴",
+        version: APP_VERSION,
+        updatedAt: COMPLIANCE_UPDATED_AT,
+        aiLabel: AI_LABEL,
+        aiNotice: AI_NOTICE,
+        positioning: {
+          audience: "18 岁以上成人",
+          nature: "本地自学工具，不是培训机构，不是 AI 情感陪伴或心理咨询，不提供医疗诊断、用药、法律或投资建议",
+        },
+        llm: {
+          enabled: status.enabled,
+          source: status.source,
+          sourceLabel: status.sourceLabel,
+          modelLabel: status.modelLabel || status.model,
+          isLocal: status.isLocal,
+          dataLeavesDevice: status.dataLeavesDevice,
+        },
+        data: {
+          storage: "学习档案与技能库只保存在这台电脑的 data/ 目录",
+          outbound: status.dataLeavesDevice
+            ? "当前已启用外部模型接口：你输入的文字、复述与技能卡会发送给该服务商；发送前会自动脱敏手机号、身份证号、银行卡号、邮箱"
+            : "当前只使用本机模型或纯本地规则，输入内容不离开这台电脑",
+          deletePath: "设置页「清除我的学习数据」可删除本机学习档案；技能库中已收录的公共技能卡需另行在 data/library/skills.json 处理",
+        },
+        principles: [
+          "默认本地离线，零费用；大模型失败自动退回确定性规则",
+          "所有 AI 辅助生成内容统一标注「AI 辅助生成 · 仅供参考」",
+          "评分、掌握度 BKT、复习排期 FSRS 由确定性引擎计算，AI 不改分",
+          "技能库质检先跑确定性规则（隐私 / 广告 / 高风险断言），再叠加模型语义检查",
+          "外部接口必须 https 且经用户显式勾选同意；本机地址允许 http",
+          "模型输出如包含违法有害内容或联系方式会被过滤，退回规则文案",
+        ],
+      });
+    }
+
+    // 个人信息删除：清除当前学习者的本机学习档案
+    if (req.method === "POST" && url.pathname === "/api/privacy/clear") {
+      const body = await readBody(req);
+      const learner = learnerFrom(url, body);
+      const cleared = deleteState(learner);
+      return sendJson(res, 200, { ok: true, cleared, learner });
     }
 
     if (req.method === "GET" && url.pathname === "/api/next") {
@@ -128,6 +227,9 @@ const server = http.createServer(async (req, res) => {
       if (typeof body.text !== "string" || body.text.trim().length < 2) {
         return sendJson(res, 400, { error: "先用自己的话讲两句吧" });
       }
+      if (body.text.length > 4000) {
+        return sendJson(res, 400, { error: "复述内容太长了（上限 4000 字），请精简一下" });
+      }
       const now = new Date();
       const state = loadState(learner);
       const result = submitExplanation(state, lesson, body.text, body.confidence, now);
@@ -144,7 +246,9 @@ const server = http.createServer(async (req, res) => {
       const title = typeof body.title === "string" ? body.title.trim() : "";
       const text = typeof body.text === "string" ? body.text.trim() : "";
       if (title.length < 2) return sendJson(res, 400, { error: "先写一下你想传授的技能名称" });
+      if (title.length > 40) return sendJson(res, 400, { error: "技能名称最多 40 个字" });
       if (text.length < 8) return sendJson(res, 400, { error: "再多讲两句吧：它是什么、怎么做、要注意什么" });
+      if (text.length > 8000) return sendJson(res, 400, { error: "内容太长了（上限 8000 字），请精简一下" });
       const now = new Date();
       const state = loadState(learner);
       const result = evaluateTeach({ title, text });
@@ -290,7 +394,9 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && url.pathname === "/api/library/item") {
       const entry = libraryEntry(url.searchParams.get("key") || "");
       if (!entry) return sendJson(res, 404, { error: "技能库里没有这个技能" });
-      return sendJson(res, 200, { skill: entry });
+      const ruleFlags = ruleScreenCard({ title: entry.title, card: entry.card });
+      const qc = mergeQc(ruleFlags, entry.qc || null);
+      return sendJson(res, 200, { skill: { ...entry, qc } });
     }
 
     // ===== 大模型接入（可选增强：本地 Ollama 或任意 OpenAI 兼容接口） =====
@@ -300,13 +406,28 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === "POST" && url.pathname === "/api/llm/config") {
       const body = await readBody(req);
-      saveLlmConfig({
-        enabled: body.enabled !== false,
-        baseUrl: typeof body.baseUrl === "string" ? body.baseUrl : "",
-        model: typeof body.model === "string" ? body.model : "",
-        apiKey: typeof body.apiKey === "string" ? body.apiKey : "",
-        keepKeyIfEmpty: body.clearKey !== true,
-      });
+      const baseUrl = typeof body.baseUrl === "string" ? body.baseUrl.trim() : "";
+      if (baseUrl.length > 300) return sendJson(res, 400, { error: "接口地址太长了（上限 300 字）" });
+      const model = typeof body.model === "string" ? body.model.trim() : "";
+      if (model.length > 160) return sendJson(res, 400, { error: "模型名太长了（上限 160 字）" });
+      const apiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
+      if (apiKey.length > 300) return sendJson(res, 400, { error: "API Key 太长了（上限 300 字）" });
+      const check = validateLlmBaseUrl(baseUrl);
+      if (!check.ok) return sendJson(res, 400, { error: check.error });
+      try {
+        saveLlmConfig({
+          enabled: body.enabled !== false,
+          baseUrl,
+          model,
+          apiKey,
+          keepKeyIfEmpty: body.clearKey !== true,
+          confirmExternal: body.confirmExternal === true,
+        });
+      } catch (err) {
+        if (err?.code === "INVALID_BASE_URL") return sendJson(res, 400, { error: err.message });
+        if (err?.code === "NEED_EXTERNAL_CONSENT") return sendJson(res, 400, { error: err.message, needConsent: true });
+        throw err;
+      }
       const status = await publicLlmStatus();
       let test = null;
       if (status.enabled) {
@@ -327,6 +448,8 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/api/teach/probes") {
       const body = await readBody(req);
       if (typeof body.title !== "string" || !body.title.trim()) return sendJson(res, 400, { error: "缺少技能名称" });
+      if (body.title.length > 40) return sendJson(res, 400, { error: "技能名称最多 40 个字" });
+      if (typeof body.text === "string" && body.text.length > 2500) return sendJson(res, 400, { error: "原话太长了，请控制在 2500 字以内" });
       const result = await llmTeachProbes({
         title: body.title.trim(),
         text: typeof body.text === "string" ? body.text : "",
@@ -334,7 +457,14 @@ const server = http.createServer(async (req, res) => {
         missing: Array.isArray(body.missing) ? body.missing : [],
       });
       if (!result) return sendJson(res, 200, { probes: null, usedLLM: false });
-      return sendJson(res, 200, { probes: result.probes, usedLLM: true, model: result.model, modelLabel: result.modelLabel });
+      return sendJson(res, 200, {
+        probes: result.probes,
+        usedLLM: true,
+        model: result.model,
+        modelLabel: result.modelLabel,
+        aiGenerated: true,
+        aiLabel: AI_LABEL,
+      });
     }
 
     // 学伴教练：复述报告后，针对没讲到的要点给启发式点拨（不改分）
@@ -344,6 +474,7 @@ const server = http.createServer(async (req, res) => {
       const state = loadState(learner);
       const text = typeof body.text === "string" ? body.text.trim() : "";
       if (text.length < 2) return sendJson(res, 400, { error: "先讲两句再来问教练" });
+      if (text.length > 4000) return sendJson(res, 400, { error: "复述内容太长了（上限 4000 字），请精简一下" });
       let lesson = null;
       if (body.lessonId) {
         lesson = loadContent().find((l) => l.id === body.lessonId) || null;
@@ -367,7 +498,15 @@ const server = http.createServer(async (req, res) => {
         userText: text,
       });
       if (!result) return sendJson(res, 200, { hint: null, usedLLM: false });
-      return sendJson(res, 200, { hint: result.hint, usedLLM: true, model: result.model, modelLabel: result.modelLabel, missingCount: report.missing.length });
+      return sendJson(res, 200, {
+        hint: result.hint,
+        usedLLM: true,
+        model: result.model,
+        modelLabel: result.modelLabel,
+        missingCount: report.missing.length,
+        aiGenerated: true,
+        aiLabel: AI_LABEL,
+      });
     }
 
     // 技能库质检员：检查隐私、广告、高风险断言、前后矛盾（不改写内容）
@@ -376,14 +515,22 @@ const server = http.createServer(async (req, res) => {
       const key = typeof body.key === "string" ? body.key : "";
       const entry = libraryEntry(key);
       if (!entry) return sendJson(res, 404, { error: "技能库里没有这个技能" });
-      const qc = await llmQualityCheck({ title: entry.title, card: entry.card });
-      if (!qc) return sendJson(res, 200, { qc: null, usedLLM: false });
+      // 规则体检永远先跑（确定性、不依赖模型）；大模型质检作为语义补充
+      const ruleFlags = ruleScreenCard({ title: entry.title, card: entry.card });
+      const llmQc = await llmQualityCheck({ title: entry.title, card: entry.card });
+      const qc = mergeQc(ruleFlags, llmQc, { always: true });
       const lib = loadLibrary();
       if (lib.skills[key]) {
         lib.skills[key].qc = qc;
         saveLibrary(lib);
       }
-      return sendJson(res, 200, { qc, usedLLM: true });
+      return sendJson(res, 200, {
+        qc,
+        usedLLM: Boolean(llmQc),
+        ruleFlagCount: ruleFlags.length,
+        aiGenerated: Boolean(llmQc),
+        aiLabel: AI_LABEL,
+      });
     }
 
     if (req.method === "GET" && url.pathname === "/api/report") {
@@ -405,18 +552,21 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
         return res.end("Not found");
       }
-      res.writeHead(200, { "Content-Type": MIME[path.extname(filePath)] || "application/octet-stream" });
+      res.writeHead(200, { ...SECURITY_HEADERS, "Content-Type": MIME[path.extname(filePath)] || "application/octet-stream" });
       fs.createReadStream(filePath).pipe(res);
       return;
     }
 
-    res.writeHead(405);
+    res.writeHead(405, SECURITY_HEADERS);
     res.end("Method Not Allowed");
   } catch (err) {
-    sendJson(res, 400, { error: err?.message || "出错了" });
+    sendJson(res, err?.statusCode || 400, { error: err?.message || "出错了" });
   }
 });
 
 server.listen(PORT, HOST, () => {
   console.log(`灵境 · 智能学伴：http://${HOST}:${PORT}`);
+  if (!["127.0.0.1", "localhost", "::1"].includes(HOST)) {
+    console.log("⚠ 当前 HOST 不是本机回环地址：局域网/公网可访问会带来个人信息与备案义务，请确认你已了解 docs/04 的边界。");
+  }
 });

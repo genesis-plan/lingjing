@@ -45,7 +45,7 @@
         </button>
       </div>
 
-      <p class="home-foot">不用登录 · 不上传 · 学习记录只存在你自己的电脑上</p>
+      <p class="home-foot">18+ 成人自学工具 · 不用登录 · 默认只用本机模型、学习记录不上传</p>
       <button id="btn-open-market" class="market-link" type="button">✦ 技能库：同一个技能，大家越教越完善 →</button>
       <button id="btn-open-llm" class="llm-link" type="button">⚙ 模型设置（可选：接入本地或自带的大模型）</button>
     </section>
@@ -274,7 +274,7 @@
       </div>
       <div class="report-block qc-block">
         <h3>技能体检</h3>
-        <p class="hint">看看这张卡有没有隐私信息、广告引流、高风险说法或前后矛盾——只提示，不改内容。</p>
+        <p class="hint">看看这张卡有没有隐私信息、广告引流、高风险说法或前后矛盾——先跑确定性规则，接入大模型后再做语义补充；只提示，不改内容、不改分。</p>
         <button id="btn-lib-qc" class="ghost" type="button">体检这个技能</button>
         <div id="lib-qc-result" class="qc-result" hidden></div>
       </div>
@@ -313,11 +313,31 @@
       <input id="llm-model" class="text-input" type="text" placeholder="例如 qwen2.5:3b" autocomplete="off" />
       <label class="field-label" for="llm-key">API Key（本地模型不用填；已保存过则留空表示不改）</label>
       <input id="llm-key" class="text-input" type="password" placeholder="可选" autocomplete="off" />
+      <div id="llm-external-box" class="external-box" hidden>
+        <p class="external-warning">⚠ 你填的是外部接口：保存并启用后，你输入的原话、复述文本、技能卡会发送给该服务商；接口必须使用 https。发送前会自动脱敏手机号、身份证号、银行卡号、邮箱，但请不要输入密码、密钥等敏感信息。</p>
+        <label class="check-row"><input id="llm-external-ack" type="checkbox" /> 我已知晓并同意使用外部接口（数据将离开本机）</label>
+      </div>
       <div class="row wrap">
         <button id="btn-llm-save" class="primary big" type="button">保存并测试连接</button>
         <button id="btn-llm-test" class="ghost big" type="button">只测试当前配置</button>
       </div>
       <p id="llm-msg" class="hint-line"></p>
+
+      <div class="compliance-box">
+        <h3>AI 使用与合规须知</h3>
+        <ul class="compliance-list">
+          <li><b>AI 内容会标注：</b>大模型生成的追问、点拨、合并与质检结果统一标「AI 辅助生成 · 仅供参考」；评分、掌握度、复习排期由确定性规则计算，AI 不改分。</li>
+          <li><b>默认本地优先：</b>本机模型零费用、数据不出这台电脑；只有你主动填写并同意使用外部接口时，内容才会发送给服务商（且必须 https）。</li>
+          <li><b>规则兜底：</b>技能卡先用确定性规则检查手机号、身份证、银行卡、邮箱、广告引流与高风险断言，再叠加模型语义体检。</li>
+          <li><b>18+ 自学工具：</b>不是培训机构、不是 AI 情感陪伴或心理咨询，不提供医疗诊断、用药、法律或投资建议。</li>
+          <li><b>你的数据你做主：</b>学习档案只存在本机 data/learners/，可随时一键清除。</li>
+        </ul>
+        <div class="row wrap">
+          <button id="btn-privacy-clear" class="ghost" type="button">清除我的学习数据</button>
+          <a class="inline-link" href="./compliance.html" target="_blank" rel="noopener">查看完整合规与隐私说明 →</a>
+        </div>
+        <p id="privacy-msg" class="hint-line"></p>
+      </div>
     </section>
 
     <div id="modal-report" class="modal hidden" role="dialog" aria-modal="true" aria-label="我的学习">
@@ -330,7 +350,10 @@
       </div>
     </div>
 
-    <footer class="foot">学习记录只保存在你自己的电脑上（data/learners/），不上传。</footer>
+    <footer class="foot">
+      <p>学习记录只保存在你自己的电脑上（data/learners/），不上传。</p>
+      <p class="foot-links">18+ 成人自学工具 · 本地优先 · AI 内容仅供参考 · <a href="./compliance.html" target="_blank" rel="noopener">合规与隐私说明</a></p>
+    </footer>
   </main>
   <script src="./app.js" type="module"></script>
 </body>

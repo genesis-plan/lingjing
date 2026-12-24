@@ -12,6 +12,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  AI_LABEL,
+  isLocalBaseUrl,
+  validateLlmBaseUrl,
+  maskMessages,
+} from "./compliance.mjs";
 
 const ROOT_DIR = fileURLToPath(new URL("..", import.meta.url));
 const LOCAL_TAGS_URL = "http://127.0.0.1:11434/api/tags";
@@ -33,26 +39,59 @@ export function readSavedConfig() {
       model: String(raw.model || "").trim(),
       apiKey: String(raw.apiKey || "").trim(),
       updatedAt: raw.updatedAt || "",
+      externalAckAt: raw.externalAckAt || "",
+      externalAckHost: raw.externalAckHost || "",
     };
   } catch {
     return null;
   }
 }
 
-export function saveLlmConfig({ enabled, baseUrl, model, apiKey, keepKeyIfEmpty = true }) {
+function hostOf(url) {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "";
+  }
+}
+
+export function saveLlmConfig({ enabled, baseUrl, model, apiKey, keepKeyIfEmpty = true, confirmExternal = false }) {
   const prev = readSavedConfig() || {};
+  const check = validateLlmBaseUrl(baseUrl);
+  if (!check.ok) {
+    const err = new Error(check.error);
+    err.code = "INVALID_BASE_URL";
+    throw err;
+  }
+  const nextEnabled = enabled !== false;
+  const nextBaseUrl = check.url || "";
+  const external = Boolean(nextBaseUrl) && !check.isLocal;
+  const host = external ? hostOf(nextBaseUrl) : "";
+  const alreadyAcked = Boolean(external && prev.externalAckHost === host && prev.externalAckAt);
+  if (external && nextEnabled && !confirmExternal && !alreadyAcked) {
+    const err = new Error(
+      "使用外部接口会把技能卡、复述文本等发送给外部服务商，请先勾选「我已知晓并同意使用外部接口」再保存",
+    );
+    err.code = "NEED_EXTERNAL_CONSENT";
+    throw err;
+  }
   const next = {
-    enabled: enabled !== false,
-    baseUrl: String(baseUrl || "").trim().replace(/\/+$/, ""),
-    model: String(model || "").trim(),
-    apiKey: keepKeyIfEmpty && !apiKey ? String(prev.apiKey || "") : String(apiKey || "").trim(),
+    enabled: nextEnabled,
+    baseUrl: nextBaseUrl,
+    model: String(model || "").trim().slice(0, 160),
+    apiKey: external ? (keepKeyIfEmpty && !apiKey ? String(prev.apiKey || "") : String(apiKey || "").trim()) : "",
     updatedAt: new Date().toISOString(),
+    externalAckAt: external && nextEnabled ? new Date().toISOString() : external ? prev.externalAckAt || "" : "",
+    externalAckHost: external ? (confirmExternal || !alreadyAcked ? host : prev.externalAckHost) : "",
   };
   const file = llmConfigFile();
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(next, null, 2), "utf8");
+  fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { encoding: "utf8", mode: 0o600 });
   fs.renameSync(tmp, file);
+  try {
+    fs.chmodSync(file, 0o600);
+  } catch {}
   localCache = { at: 0, available: false, model: "", baseUrl: "" };
   return next;
 }
@@ -103,24 +142,25 @@ export async function getLlmConfig({ autoDetect = true } = {}) {
   const envModel = process.env.LINGJING_LLM_MODEL;
   const envKey = process.env.LINGJING_LLM_API_KEY || "";
   if (envBase && envModel) {
-    return { enabled: true, source: "env", baseUrl: envBase.replace(/\/+$/, ""), model: envModel, apiKey: envKey };
+    const baseUrl = envBase.replace(/\/+$/, "");
+    return { enabled: true, source: "env", baseUrl, model: envModel, apiKey: envKey, isLocal: isLocalBaseUrl(baseUrl) };
   }
 
   const saved = readSavedConfig();
   if (saved) {
-    if (!saved.enabled) return { enabled: false, source: "config-off", baseUrl: saved.baseUrl, model: saved.model, apiKey: saved.apiKey };
+    if (!saved.enabled) return { enabled: false, source: "config-off", baseUrl: saved.baseUrl, model: saved.model, apiKey: saved.apiKey, isLocal: isLocalBaseUrl(saved.baseUrl) };
     if (saved.baseUrl && saved.model) {
-      return { enabled: true, source: "config", baseUrl: saved.baseUrl, model: saved.model, apiKey: saved.apiKey };
+      return { enabled: true, source: "config", baseUrl: saved.baseUrl, model: saved.model, apiKey: saved.apiKey, isLocal: isLocalBaseUrl(saved.baseUrl) };
     }
   }
 
   if (autoDetect) {
     const local = await detectLocalOllama();
     if (local.available) {
-      return { enabled: true, source: "local", baseUrl: local.baseUrl, model: local.model, apiKey: "" };
+      return { enabled: true, source: "local", baseUrl: local.baseUrl, model: local.model, apiKey: "", isLocal: true };
     }
   }
-  return { enabled: false, source: "none", baseUrl: "", model: "", apiKey: "" };
+  return { enabled: false, source: "none", baseUrl: "", model: "", apiKey: "", isLocal: true };
 }
 
 /** 把本地模型的文件路径变成好读的名字（只用于界面展示，调用时仍传原始 model id） */
@@ -137,6 +177,8 @@ export async function publicLlmStatus() {
   const saved = readSavedConfig();
   const local = await detectLocalOllama();
   const key = cfg.apiKey || "";
+  const shownBase = cfg.baseUrl || (saved?.baseUrl ?? "");
+  const external = Boolean(shownBase) && !isLocalBaseUrl(shownBase);
   return {
     enabled: cfg.enabled,
     source: cfg.source,
@@ -150,12 +192,17 @@ export async function publicLlmStatus() {
             : cfg.source === "config-off"
               ? "已手动关闭"
               : "未接入",
-    baseUrl: cfg.baseUrl || (saved?.baseUrl ?? ""),
+    baseUrl: shownBase,
     model: cfg.model || (saved?.model ?? ""),
     modelLabel: modelDisplayName(cfg.model || (saved?.model ?? "")),
     hasKey: Boolean(key),
     keyMasked: key ? `${key.slice(0, 3)}••••${key.slice(-4)}` : "",
     savedEnabled: saved ? saved.enabled : null,
+    isLocal: !external,
+    external,
+    dataLeavesDevice: Boolean(cfg.enabled && external),
+    externalAck: Boolean(saved?.externalAckAt && saved?.externalAckHost === hostOf(shownBase)),
+    aiLabel: AI_LABEL,
     localAvailable: local.available,
     localModel: local.model || "",
     localModelLabel: modelDisplayName(local.model || ""),
@@ -174,8 +221,13 @@ export function stripThinking(text) {
 export async function llmChat(messages, { json = false, timeoutMs = 45000, temperature = 0, maxTokens = 700, config = null } = {}) {
   const cfg = config || (await getLlmConfig());
   if (!cfg.enabled || !cfg.baseUrl || !cfg.model) return null;
+  const urlCheck = validateLlmBaseUrl(cfg.baseUrl);
+  if (!urlCheck.ok) return null;
+  const external = !urlCheck.isLocal;
+  // 外部接口：发送前对手机号 / 身份证 / 银行卡 / 邮箱脱敏，尽量降低个人信息外泄风险
+  const safeMessages = external ? maskMessages(messages) : messages;
   const url = `${cfg.baseUrl.replace(/\/+$/, "")}/chat/completions`;
-  const baseBody = { model: cfg.model, temperature, messages, max_tokens: maxTokens, stream: false };
+  const baseBody = { model: cfg.model, temperature, messages: safeMessages, max_tokens: maxTokens, stream: false };
 
   const call = async (withJsonMode) => {
     const body = withJsonMode ? { ...baseBody, response_format: { type: "json_object" } } : baseBody;

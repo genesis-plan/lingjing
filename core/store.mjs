@@ -74,3 +74,17 @@ export function listLearners() {
     return [];
   }
 }
+
+/** 删除某个学习者的本地学习档案（个人信息删除权的最小实现；技能库公共卡片不在此文件） */
+export function deleteState(learnerId) {
+  let removed = false;
+  for (const file of [statePath(learnerId), `${statePath(learnerId)}.tmp`]) {
+    try {
+      if (fs.existsSync(file)) {
+        fs.unlinkSync(file);
+        removed = true;
+      }
+    } catch {}
+  }
+  return removed;
+}

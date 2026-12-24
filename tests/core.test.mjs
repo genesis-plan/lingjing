@@ -24,6 +24,15 @@ import {
   cleanCard,
 } from "../core/library.mjs";
 import { llmTeachProbes, llmCoachHint, llmQualityCheck } from "../core/agents.mjs";
+import {
+  validateLlmBaseUrl,
+  isLocalBaseUrl,
+  maskPII,
+  ruleScreenCard,
+  screenGeneratedText,
+  AI_LABEL,
+} from "../core/compliance.mjs";
+import { saveLlmConfig, readSavedConfig, llmConfigFile } from "../core/llm.mjs";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -385,4 +394,106 @@ test("技能卡抽取与清洗：避坑只摘提醒小句、不整句复制步�
   });
   assert.equal(dup.steps.length, 0, "整句和避坑重复的步骤去掉");
   assert.equal(dup.pitfalls.length, 1, "语序不同的同义避坑合并成一条");
+});
+
+test("合规护栏：外部接口校验、外发 PII 脱敏、规则质检兜底、输出过滤、外部接口须显式同意", () => {
+  // 1) 接口地址校验：本机 http 允许，外部必须 https，不允许夹带账号密码
+  assert.equal(isLocalBaseUrl("http://127.0.0.1:11434/v1"), true);
+  assert.equal(isLocalBaseUrl("http://localhost:11434/v1"), true);
+  assert.equal(validateLlmBaseUrl("http://127.0.0.1:11434/v1").ok, true);
+  assert.equal(validateLlmBaseUrl("http://example.com/v1").ok, false, "外部 http 明文必须拒绝");
+  const okHttps = validateLlmBaseUrl("https://api.example.com/v1/");
+  assert.equal(okHttps.ok, true);
+  assert.equal(okHttps.isLocal, false);
+  assert.equal(okHttps.url, "https://api.example.com/v1");
+  assert.equal(validateLlmBaseUrl("https://user:pass@api.example.com/v1").ok, false);
+  assert.equal(validateLlmBaseUrl("ftp://example.com").ok, false);
+  assert.equal(validateLlmBaseUrl("").ok, true);
+
+  // 2) PII 脱敏：手机号 / 身份证 / 银行卡 / 邮箱
+  const masked = maskPII("电话 13812345678，身份证 110101199001011234，卡号 6222021234567890123，邮箱 zhangsan@example.com");
+  assert.ok(!masked.includes("13812345678"));
+  assert.ok(masked.includes("138****5678"));
+  assert.ok(!masked.includes("110101199001011234"));
+  assert.ok(!masked.includes("6222021234567890123"));
+  assert.ok(!masked.includes("zhangsan@example.com"));
+  assert.ok(masked.includes("z***@example.com"));
+  assert.equal(maskPII("把水烧开再下米，中火煮 20 分钟。"), "把水烧开再下米，中火煮 20 分钟。");
+
+  // 3) 确定性规则质检：干净卡不误报；隐私 / 广告 / 高风险命中
+  const clean = ruleScreenCard({
+    title: "煮米饭",
+    card: { oneLine: "米和水按比例下锅煮熟", steps: ["淘米两遍", "加水到食指第一节", "中火煮 20 分钟"], pitfalls: ["别用热水淘米"], example: "" },
+  });
+  assert.equal(clean.length, 0, "正常生活技能卡不应误报");
+
+  const risky = ruleScreenCard({
+    title: "加微信学炒股",
+    card: {
+      oneLine: "加我微信 vx: abc123，扫码进群",
+      steps: ["联系手机 13812345678 报名", "每天吃 3 片根治高血压", "跟着老师买内幕消息稳赚保本"],
+      pitfalls: ["访问 https://spam.example.com/offer"],
+      example: "身份证 110101199001011234 发给我",
+    },
+  });
+  const types = new Set(risky.map((f) => f.type));
+  assert.ok(types.has("隐私"), "应识别手机号/身份证");
+  assert.ok(types.has("广告"), "应识别微信引流和外部链接");
+  assert.ok(types.has("风险"), "应识别医疗断言、荐股和稳赚承诺");
+  assert.ok(risky.every((f) => f.rule === true));
+  assert.ok(risky.every((f) => !f.message.includes("13812345678") && !f.message.includes("110101199001011234")), "质检提示里不能回显完整隐私号码");
+
+  // 4) 模型输出过滤
+  assert.equal(screenGeneratedText("试试用生活里的例子想想：煮饭时水放多了会怎样？").ok, true);
+  assert.equal(screenGeneratedText("可以教你怎么下注赌球").ok, false);
+  assert.equal(screenGeneratedText("把木马发给对方就能盗号").ok, false);
+  assert.equal(AI_LABEL.includes("AI"), true);
+
+  // 5) 外部接口保存：须 https + 显式同意；本地接口无需同意
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lingjing-compliance-"));
+  const prevCfg = process.env.LINGJING_LLM_CONFIG;
+  process.env.LINGJING_LLM_CONFIG = path.join(dir, "llm.json");
+  try {
+    assert.throws(
+      () => saveLlmConfig({ enabled: true, baseUrl: "http://api.example.com/v1", model: "m" }),
+      /https/,
+    );
+    const err = (() => {
+      try {
+        saveLlmConfig({ enabled: true, baseUrl: "https://api.example.com/v1", model: "m", apiKey: "sk-test" });
+        return null;
+      } catch (e) {
+        return e;
+      }
+    })();
+    assert.ok(err && err.code === "NEED_EXTERNAL_CONSENT", "外部接口未同意应拒绝保存");
+    const saved = saveLlmConfig({
+      enabled: true,
+      baseUrl: "https://api.example.com/v1",
+      model: "m",
+      apiKey: "sk-test",
+      confirmExternal: true,
+    });
+    assert.equal(saved.externalAckHost, "api.example.com");
+    const back = readSavedConfig();
+    assert.equal(back.baseUrl, "https://api.example.com/v1");
+    assert.equal(back.apiKey, "sk-test");
+    assert.ok(back.externalAckAt);
+    // 同一外部主机再次保存（如换模型）不重复要求同意；换到另一主机则要重新同意
+    const again = saveLlmConfig({ enabled: true, baseUrl: "https://api.example.com/v1", model: "m2", apiKey: "" });
+    assert.equal(again.model, "m2");
+    assert.equal(again.apiKey, "sk-test", "留空不改已保存的 Key");
+    assert.throws(
+      () => saveLlmConfig({ enabled: true, baseUrl: "https://other.example.com/v1", model: "m2" }),
+      /勾选/,
+    );
+    // 本地接口（http://127.0.0.1）直接保存，无需外部同意
+    const local = saveLlmConfig({ enabled: true, baseUrl: "http://127.0.0.1:11434/v1", model: "qwen2.5:3b" });
+    assert.equal(local.externalAckHost, "");
+    assert.ok(fs.existsSync(llmConfigFile()));
+  } finally {
+    if (prevCfg === undefined) delete process.env.LINGJING_LLM_CONFIG;
+    else process.env.LINGJING_LLM_CONFIG = prevCfg;
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+  }
 });
