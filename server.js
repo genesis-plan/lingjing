@@ -64,7 +64,7 @@ const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const PUBLIC_DIR = path.join(ROOT, "public");
 const PORT = Number(process.env.PORT || 8080);
 const HOST = process.env.HOST || "127.0.0.1";
-const APP_VERSION = "2.9.0";
+const APP_VERSION = "2.9.1";
 const MAX_BODY_BYTES = 256 * 1024;
 
 // 安全响应头：禁止嗅探 / 禁止被第三方页面嵌入 / 只加载本站脚本 / 不泄露来源路径

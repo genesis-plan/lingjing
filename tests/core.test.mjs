@@ -23,6 +23,9 @@ import {
   libraryList,
   libraryLessons,
   cleanCard,
+  emptyLibrary,
+  loadSeedLibrary,
+  applyLibrarySeed,
 } from "../core/library.mjs";
 import { llmTeachProbes, llmCoachHint, llmQualityCheck } from "../core/agents.mjs";
 import {
@@ -832,4 +835,44 @@ test("数学内核：Brier 校准识别高估、趋势回归与总体报告接�
   assert.ok(skill.masteryInterval && skill.masteryInterval.low <= skill.mastery);
   assert.ok(skill.masteryInterval.high >= skill.mastery);
   assert.ok(skill.recall > 0.9, "刚讲完的课记忆保持率应接近 1");
+});
+
+test("技能库种子：首个技能「人工智能简单了解入门」随仓库分发、简洁可学且不覆盖后续版本", () => {
+  const seed = loadSeedLibrary();
+  const entry = seed.skills["人工智能简单了解入门"];
+  assert.ok(entry, "种子里应有首个技能");
+  assert.equal(entry.title, "人工智能简单了解入门");
+  assert.equal(entry.pinned, true);
+  assert.equal(entry.version, 1);
+  assert.equal(entry.card.steps.length, 5, "步骤控制在 5 条");
+  assert.equal(entry.card.pitfalls.length, 3, "避坑控制在 3 条");
+  for (const s of entry.card.steps) assert.ok(s.length <= 60, `步骤太长：${s.length}`);
+  for (const p of entry.card.pitfalls) assert.ok(p.length <= 50, `避坑太长：${p.length}`);
+  assert.ok(entry.card.oneLine.length <= 60, "一句话介绍要短");
+  assert.ok(entry.card.example.length <= 140, "例子要短");
+  const cleaned = cleanCard(entry.card);
+  assert.equal(cleaned.steps.length, 5, "清洗规则不应误删任何步骤");
+  assert.equal(cleaned.pitfalls.length, 3, "清洗规则不应误删任何避坑");
+
+  const lib = emptyLibrary();
+  applyLibrarySeed(lib);
+  assert.equal(lib.skills["人工智能简单了解入门"].version, 1);
+  // 其他人后来把它改到 v3，再加载种子不能把内容还原
+  lib.skills["人工智能简单了解入门"].version = 3;
+  lib.skills["人工智能简单了解入门"].card.steps.push("后来大家补上的一条新步骤");
+  applyLibrarySeed(lib);
+  assert.equal(lib.skills["人工智能简单了解入门"].version, 3);
+  assert.equal(lib.skills["人工智能简单了解入门"].card.steps.length, 6);
+
+  // 即使别的技能更新时间更晚，首个技能仍排在列表最前
+  lib.skills["别的技能"] = { key: "别的技能", title: "别的技能", updatedAt: "2099-01-01T00:00:00.000Z", card: { steps: [] } };
+  const list = libraryList(lib);
+  assert.equal(list[0].title, "人工智能简单了解入门");
+  assert.equal(list[0].pinned, true);
+
+  const lessons = libraryLessons(lib);
+  const intro = lessons.find((l) => l.title === "人工智能简单了解入门");
+  assert.ok(intro, "技能库种子应能转成可学习的微课");
+  assert.ok(intro.keyPoints.length >= 6);
+  assert.ok(intro.teach.some((t) => t.h.includes("一句话")));
 });

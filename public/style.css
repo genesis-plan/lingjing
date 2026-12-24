@@ -198,6 +198,8 @@ textarea:focus { outline: none; border-color: var(--brand); }
 .market-item-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .market-item-head b { font-size: 23px; }
 .market-tag { font-size: 16px; color: #8b3d1f; background: #fdf1e8; border-radius: 999px; padding: 3px 12px; white-space: nowrap; }
+.market-tags { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.market-tag.official { color: #0f5a50; background: #e7f4ef; font-weight: 600; }
 .market-desc { margin: 8px 0 4px; font-size: 19px; color: var(--ink); }
 .market-meta { font-size: 16px; color: var(--muted); }
 .market-actions { margin: 10px 0 0; }

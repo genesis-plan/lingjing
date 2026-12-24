@@ -28,6 +28,32 @@ export function libraryFile() {
   return process.env.LINGJING_LIBRARY_FILE || path.join(ROOT_DIR, "data", "library", "skills.json");
 }
 
+/** 仓库自带的技能库种子：随代码分发，新装即可看到，已存在同 key 的技能时不覆盖 */
+export function librarySeedFile() {
+  return path.join(ROOT_DIR, "content", "library", "seed.json");
+}
+
+export function loadSeedLibrary(file = librarySeedFile()) {
+  try {
+    if (!fs.existsSync(file)) return emptyLibrary();
+    const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (!raw || typeof raw !== "object" || !raw.skills || typeof raw.skills !== "object") return emptyLibrary();
+    return raw;
+  } catch {
+    return emptyLibrary();
+  }
+}
+
+/** 只补缺、不覆盖：用户或后来的人把种子技能改到 v2/v3 后，不会被种子还原 */
+export function applyLibrarySeed(lib = emptyLibrary()) {
+  const seed = loadSeedLibrary();
+  for (const [key, entry] of Object.entries(seed.skills || {})) {
+    if (!entry || typeof entry !== "object") continue;
+    if (!lib.skills[key]) lib.skills[key] = entry;
+  }
+  return lib;
+}
+
 export function normTitle(t) {
   return String(t || "")
     .toLowerCase()
@@ -126,14 +152,19 @@ export function emptyLibrary() {
 }
 
 export function loadLibrary(file = libraryFile()) {
+  let lib = emptyLibrary();
   try {
-    if (!fs.existsSync(file)) return emptyLibrary();
-    const raw = JSON.parse(fs.readFileSync(file, "utf8"));
-    if (!raw || typeof raw !== "object" || !raw.skills || typeof raw.skills !== "object") return emptyLibrary();
-    return raw;
+    if (fs.existsSync(file)) {
+      const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (raw && typeof raw === "object" && raw.skills && typeof raw.skills === "object") lib = raw;
+    }
   } catch {
-    return emptyLibrary();
+    lib = emptyLibrary();
   }
+  // 只有默认技能库才自动补种子；测试/自定义 LINGJING_LIBRARY_FILE 保持完全隔离
+  const defaultFile = path.join(ROOT_DIR, "data", "library", "skills.json");
+  if (path.resolve(file) === path.resolve(defaultFile)) applyLibrarySeed(lib);
+  return lib;
 }
 
 export function saveLibrary(lib, file = libraryFile()) {
@@ -373,7 +404,11 @@ export async function contributeToLibrary({ title, card, author = "匿名同学"
 /** 技能库列表（不含正文，给列表页用） */
 export function libraryList(lib = loadLibrary()) {
   return Object.values(lib.skills || {})
-    .sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")))
+    .sort(
+      (a, b) =>
+        Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) ||
+        String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")),
+    )
     .map((e) => ({
       key: e.key,
       title: e.title,
@@ -382,6 +417,8 @@ export function libraryList(lib = loadLibrary()) {
       contributions: e.contributions || 1,
       createdAt: e.createdAt,
       updatedAt: e.updatedAt,
+      pinned: Boolean(e.pinned),
+      official: Boolean(e.official),
       stepCount: e.card?.steps?.length || 0,
       pitfallCount: e.card?.pitfalls?.length || 0,
       oneLine: e.card?.oneLine || "",

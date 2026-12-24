@@ -326,7 +326,7 @@ function renderLibrary(skills) {
       <div class="market-item">
         <div class="market-item-head">
           <b>${esc(s.title)}</b>
-          <span class="market-tag">第 ${s.version} 版</span>
+          <span class="market-tags">${s.pinned ? '<span class="market-tag official">首个技能</span>' : ""}<span class="market-tag">第 ${s.version} 版</span></span>
         </div>
         <p class="market-desc">${esc(s.oneLine || "（还没有一句话介绍，等大家来补）")}</p>
         <div class="market-meta">${s.contributions} 次传授 · ${s.contributors} 位传授者 · ${s.stepCount} 个步骤 · ${s.pitfallCount} 条避坑</div>
@@ -363,7 +363,8 @@ async function openLibraryItem(key) {
 function renderLibraryItem(s) {
   const card = s.card || {};
   $("lib-item-title").textContent = s.title;
-  $("lib-item-meta").textContent = `第 ${s.version} 版 · ${s.contributions} 次传授 · ${(s.contributors || []).length} 位传授者一起完善`;
+  const lead = s.pinned ? "首个技能 · " : "";
+  $("lib-item-meta").textContent = `${lead}第 ${s.version} 版 · ${s.contributions} 次传授 · ${(s.contributors || []).length} 位传授者一起完善`;
   $("lib-item-oneline").textContent = card.oneLine || "";
   const steps = card.steps || [];
   $("lib-item-steps-wrap").hidden = steps.length === 0;
