@@ -19,11 +19,16 @@ import { loadState, saveState, sanitizeLearnerId } from "./core/store.mjs";
 import { evaluateTeach } from "./core/teach.mjs";
 import {
   marketCards,
-  marketLessons,
   cardToLesson,
   encodeShareCode,
   decodeShareCode,
 } from "./core/market.mjs";
+import {
+  contributeToLibrary,
+  libraryList,
+  libraryEntry,
+  libraryLessons,
+} from "./core/library.mjs";
 
 const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const PUBLIC_DIR = path.join(ROOT, "public");
@@ -78,9 +83,9 @@ function learnerFrom(url, body) {
   return sanitizeLearnerId(body?.learner || url.searchParams.get("learner") || "default");
 }
 
-/** 内置课 + 技能广场技能卡（后者由传授/导入产生，用于总报告与学卡） */
+/** 内置课 + 技能库主卡（同一技能众人共建后的最完整版本） */
 function allLessons(state) {
-  return [...loadContent(), ...marketLessons(state)];
+  return [...loadContent(), ...libraryLessons()];
 }
 
 function findCardRecord(state, cardId) {
@@ -152,10 +157,33 @@ const server = http.createServer(async (req, res) => {
       state.history.push({ at: result.at, lessonId: "teach:" + result.title, score: result.completeness, grade: 0, confidence: 3, kind: "teach" });
       if (state.history.length > 1000) state.history = state.history.slice(-1000);
       saveState(state);
+      // 并入技能库：同一个技能不管谁教，都会和主卡逐条对比、合并升级
+      const author = typeof body.author === "string" && body.author.trim() ? body.author.trim().slice(0, 20) : learner === "default" ? "我" : learner;
+      let libResult = null;
+      try {
+        libResult = await contributeToLibrary({ title: result.title, card: result.card, author, at: result.at });
+      } catch {
+        libResult = null;
+      }
+      const library = libResult
+        ? {
+            key: libResult.entry.key,
+            title: libResult.entry.title,
+            version: libResult.entry.version,
+            contributors: libResult.entry.contributors.length,
+            contributions: libResult.entry.contributions,
+            isNew: libResult.isNew,
+            changed: libResult.changed,
+            added: libResult.added,
+            note: libResult.note || "",
+            mergedBy: libResult.entry.history?.[libResult.entry.history.length - 1]?.mergedBy || "rules",
+          }
+        : null;
       return sendJson(res, 200, {
         ...result,
         id: record.id,
         taughtCount: state.taught.length,
+        library,
         overall: overallReport(state, allLessons(state), now),
       });
     }
@@ -226,7 +254,14 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req);
       const learner = learnerFrom(url, body);
       const state = loadState(learner);
-      const record = findCardRecord(state, String(body.cardId || ""));
+      const cardId = String(body.cardId || "");
+      let record;
+      if (cardId.startsWith("lib:")) {
+        const entry = libraryEntry(cardId.slice(4));
+        record = entry ? { id: "lib:" + entry.key, title: entry.title, card: entry.card } : null;
+      } else {
+        record = findCardRecord(state, cardId);
+      }
       if (!record) return sendJson(res, 404, { error: "没有这张技能卡" });
       if (typeof body.text !== "string" || body.text.trim().length < 2) {
         return sendJson(res, 400, { error: "先用自己的话讲两句吧" });
@@ -240,6 +275,17 @@ const server = http.createServer(async (req, res) => {
         cardId: record.id,
         overall: overallReport(state, allLessons(state), now),
       });
+    }
+
+    // ===== 技能库（同一技能众人共建、越教越完善）=====
+    if (req.method === "GET" && url.pathname === "/api/library") {
+      return sendJson(res, 200, { skills: libraryList() });
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/library/item") {
+      const entry = libraryEntry(url.searchParams.get("key") || "");
+      if (!entry) return sendJson(res, 404, { error: "技能库里没有这个技能" });
+      return sendJson(res, 200, { skill: entry });
     }
 
     if (req.method === "GET" && url.pathname === "/api/report") {

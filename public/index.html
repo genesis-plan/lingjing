@@ -46,7 +46,7 @@
       </div>
 
       <p class="home-foot">不用登录 · 不上传 · 学习记录只存在你自己的电脑上</p>
-      <button id="btn-open-market" class="market-link" type="button">✦ 技能广场：学人传授的技能卡，或把你会的分享给朋友 →</button>
+      <button id="btn-open-market" class="market-link" type="button">✦ 技能库：同一个技能，大家越教越完善 →</button>
     </section>
 
     <!-- 学习技能：加载 -->
@@ -217,6 +217,7 @@
         <span id="card-completeness"></span>
         <span id="card-dimensions"></span>
       </div>
+      <p id="card-library-note" class="library-note"></p>
 
       <div class="row wrap">
         <button id="btn-teach-again" class="ghost big" type="button">再补充一遍</button>
@@ -224,27 +225,47 @@
       </div>
     </section>
 
-    <!-- 技能广场：人传人微课 -->
+    <!-- 技能库：同一技能众人共建、越教越完善 -->
     <section id="screen-market" class="card hidden">
       <div class="row between top-row">
-        <div class="kicker">技能广场 · 人传人</div>
+        <div class="kicker">技能库 · 越教越完善</div>
         <button id="btn-back-market" class="ghost back-btn" type="button">← 返回首页</button>
       </div>
-      <h2>学一张人传授的技能卡</h2>
-      <p class="hint">这些课不是平台写的，是像你一样的人讲给学伴听之后留下的技能卡。学完讲一遍，学伴一样给你盲区报告。</p>
+      <h2>同一个技能，大家一起教</h2>
+      <p class="hint">不管谁传授同一个技能，学伴都会把它和技能库里已有的版本逐条对比：重复的并进去，新讲的补进来，一版一版固化成一个更完善的技能。学的时候，学的是所有人合起来的那一版。</p>
       <div id="market-list" class="market-list"></div>
+    </section>
 
-      <div class="import-box">
-        <label class="field-label" for="import-code">朋友发来技能卡口令？粘贴到这里收下它</label>
-        <textarea id="import-code" rows="3" placeholder="粘贴一段 LJ1- 开头的口令"></textarea>
-        <button id="btn-import" class="ghost big" type="button">收下这张技能卡</button>
-        <p class="error" id="import-error"></p>
-        <p class="market-msg" id="import-msg"></p>
+    <!-- 技能库：单个技能详情 -->
+    <section id="screen-library-item" class="card hidden">
+      <div class="row between top-row">
+        <div class="kicker">技能库 · 共建记录</div>
+        <button id="btn-back-library-item" class="ghost back-btn" type="button">← 返回技能库</button>
       </div>
-
-      <div id="share-box" class="share-box hidden">
-        <p class="field-label">这张卡的分享口令（复制发给朋友，他粘贴到上面就能学）</p>
-        <textarea id="share-code" rows="4" readonly></textarea>
+      <h2 id="lib-item-title"></h2>
+      <p class="summary" id="lib-item-meta"></p>
+      <div class="card-sheet">
+        <p class="card-oneline" id="lib-item-oneline"></p>
+        <div class="report-block" id="lib-item-steps-wrap">
+          <h3>关键步骤</h3>
+          <ol id="lib-item-steps" class="steps-list"></ol>
+        </div>
+        <div class="report-block" id="lib-item-pitfalls-wrap">
+          <h3>避坑提醒</h3>
+          <ul id="lib-item-pitfalls" class="missing"></ul>
+        </div>
+        <div class="report-block" id="lib-item-example-wrap">
+          <h3>场景 / 例子</h3>
+          <p id="lib-item-example" class="card-example"></p>
+        </div>
+      </div>
+      <div class="report-block">
+        <h3>完善记录</h3>
+        <ol id="lib-item-history" class="probes"></ol>
+      </div>
+      <div class="row wrap">
+        <button id="btn-lib-learn" class="primary big" type="button">学这个技能 →</button>
+        <button id="btn-lib-contribute" class="ghost big" type="button">我也来教 / 补充</button>
       </div>
     </section>
 

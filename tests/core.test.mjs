@@ -15,6 +15,16 @@ import {
 import { newState } from "../core/store.mjs";
 import { evaluateTeach } from "../core/teach.mjs";
 import { cardToLesson, encodeShareCode, decodeShareCode, marketCards } from "../core/market.mjs";
+import {
+  mergeEntry,
+  compareContribution,
+  contributeToLibrary,
+  libraryList,
+  libraryLessons,
+} from "../core/library.mjs";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 const NOW = new Date("2026-12-24T08:00:00Z");
 
@@ -191,4 +201,87 @@ test("技能广场：技能卡变微课、口令分享码可校验、学卡也�
   assert.equal(cards.length, 2);
   assert.equal(cards[0].author, "朋友");
   assert.ok(cards.some((c) => c.mine === true));
+});
+
+test("技能库：同一个技能多人来教，对比合并后主卡从第 1 版升到第 2 版", async () => {
+  const lib = { skills: {} };
+  const at1 = "2026-12-24T08:00:00.000Z";
+  const at2 = "2026-12-24T09:00:00.000Z";
+  const at3 = "2026-12-24T10:00:00.000Z";
+
+  const first = mergeEntry(lib, {
+    title: "包饺子",
+    author: "小王",
+    at: at1,
+    card: {
+      oneLine: "把馅包进面皮里煮熟",
+      steps: ["和面醒面", "调肉馅", "擀皮", "包好下锅煮"],
+      pitfalls: ["皮别擀太薄"],
+      example: "",
+    },
+  });
+  assert.equal(first.isNew, true);
+  assert.equal(first.entry.version, 1);
+
+  const second = mergeEntry(lib, {
+    title: " 包饺子 ",
+    author: "小李",
+    at: at2,
+    card: {
+      oneLine: "把调好的馅包进擀好的面皮里，捏紧收口再下锅煮熟",
+      steps: ["把面粉加水和成面团，醒二十分钟", "调肉馅", "擀成中间厚边上薄的圆皮", "放馅对折捏紧边再下锅煮"],
+      pitfalls: ["皮别擀太薄，容易破", "馅别放太多，否则收口捏不住"],
+      example: "上次包白菜猪肉馅，皮稍微厚一点一个都没破",
+    },
+  });
+  assert.equal(second.isNew, false);
+  assert.equal(second.changed, true);
+  assert.equal(second.entry.version, 2);
+  assert.deepEqual(second.entry.contributors, ["小王", "小李"]);
+  assert.ok(second.added.steps.length >= 2, `新增步骤 ${second.added.steps.length}`);
+  assert.ok(second.added.pitfalls.length >= 1);
+  assert.equal(second.entry.card.example.includes("白菜猪肉"), true);
+  assert.ok(second.entry.card.steps.length > 4);
+  assert.ok(second.entry.history.length === 2);
+  assert.equal(second.entry.history[1].kind, "merge");
+
+  // 第三个人讲的内容第二个人已经涵盖 → 不算升级，但贡献次数 +1
+  const third = mergeEntry(lib, {
+    title: "包饺子",
+    author: "小王",
+    at: at3,
+    card: second.entry.card,
+  });
+  assert.equal(third.changed, false);
+  assert.equal(third.entry.version, 2);
+  assert.equal(third.entry.contributions, 3);
+  assert.equal(third.entry.history[2].kind, "same");
+
+  // 确定性对比：完全相同的卡不会重复加步骤
+  const diff = compareContribution(second.entry, second.entry.card);
+  assert.equal(diff.changed, false);
+  assert.equal(diff.added.steps.length, 0);
+
+  // 落盘路径：写到临时文件，同技能两次贡献 → 列表只有 1 个技能、第 2 版、2 位传授者
+  const tmp = path.join(os.tmpdir(), `lingjing-lib-test-${Date.now()}.json`);
+  const prevEnv = process.env.LINGJING_LIBRARY_FILE;
+  process.env.LINGJING_LIBRARY_FILE = tmp;
+  try {
+    await contributeToLibrary({ title: "补胎", author: "甲", at: at1, useLLM: false, card: { oneLine: "先找漏气点再补", steps: ["把内胎拆出来"], pitfalls: [], example: "" } });
+    await contributeToLibrary({ title: "补胎", author: "乙", at: at2, useLLM: false, card: { oneLine: "先找漏气点再补", steps: ["把内胎拆出来放水里看气泡", "打磨破口涂胶贴片"], pitfalls: ["贴片要压紧等胶干"], example: "自行车胎被钉子扎了这样补" } });
+    const list = libraryList();
+    assert.equal(list.length, 1);
+    assert.equal(list[0].title, "补胎");
+    assert.equal(list[0].version, 2);
+    assert.equal(list[0].contributors, 2);
+    assert.equal(list[0].contributions, 2);
+    assert.ok(list[0].stepCount >= 2);
+    const lessons = libraryLessons();
+    assert.equal(lessons.length, 1);
+    assert.equal(lessons[0].id, "card:lib:" + list[0].key);
+  } finally {
+    if (prevEnv === undefined) delete process.env.LINGJING_LIBRARY_FILE;
+    else process.env.LINGJING_LIBRARY_FILE = prevEnv;
+    try { fs.unlinkSync(tmp); } catch {}
+  }
 });

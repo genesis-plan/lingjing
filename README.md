@@ -5,11 +5,11 @@
 > 两个入口，同一件事——用自己的话讲清楚：
 > **学习技能**：看一课 → 讲一遍 → 被追问 → 拿盲区报告 → 按遗忘曲线再回来。
 > **传授你的技能**：把你会的讲给学伴听 → 它检查五个维度、追问缺口 → 从你的原话里摘出一张技能卡。
-> **技能广场（人传人）**：你的技能卡能变成别人可学的微课——一段 `LJ1-` 口令发给朋友，他粘贴就能学、学完讲一遍照样拿盲区报告。
+> **技能库（同一技能，大家越教越完善）**：不再靠发口令给朋友。不管谁传授同一个技能，学伴都把它和技能库里已有的主卡逐条对比：重复的并进去，新讲的步骤 / 避坑 / 例子补进来，一版一版固化成一个越来越完善的技能（v1 → v2 → v3……）；学的人永远学所有人合起来的最完善版本。
 
 [![Node](https://img.shields.io/badge/node-%E2%89%A520-brightgreen)](package.json)
 [![Deps](https://img.shields.io/badge/dependencies-0-brightgreen)](package.json)
-[![Tests](https://img.shields.io/badge/tests-8%20passing-green)](tests/core.test.mjs)
+[![Tests](https://img.shields.io/badge/tests-9%20passing-green)](tests/core.test.mjs)
 [![Policy](https://img.shields.io/badge/%E5%8D%81%E4%BA%94%E4%BA%94-%E6%99%BA%E8%83%BD%E5%AD%A6%E4%BC%B4%20%2F%20%E7%BB%88%E8%BA%AB%E5%AD%A6%E4%B9%A0-blue)](docs/00-最高水平规划.md)
 
 > 2026-12-24 起，本仓库从旧版「AI 课室」（人给 AI 上课）**整体重构**为「智能学伴」：面向 **18 岁以上成年人**的 AI 学习闭环。
@@ -27,12 +27,12 @@ node server.js          # → http://127.0.0.1:8080
 
 - **学习技能**：看今天的课 → 点「学完了，我来讲给学伴听」→ 用自己的话讲（可语音）→ 收盲区报告 → 按 FSRS 计划复习。
 - **传授你的技能**：给技能起个名 → 用自己的话讲给学伴听（可语音）→ 学伴按五个维度打分、追问缺口、从原话摘出技能卡 → 存在「我的学习」里。
-- **技能广场**：把一张技能卡生成 `LJ1-` 口令发给朋友 → 朋友粘贴导入 → 点「学这张卡」看讲义 → 讲给学伴听 → 同样拿盲区报告、按 FSRS 排复习（学的是别人的原话，不经过任何服务器）。
+- **技能库**：每次「传授你的技能」都会自动并入全局技能库（`data/library/skills.json`）。同一个技能（标题归一化后相同）不管谁教，都与主卡逐条对比合并、版本号 +1、写入完善记录；在首页点技能库，可以看每个技能的版本、几位传授者一起完善、每次补了什么，还能一键「学这个技能」或「我也来教 / 补充」。
 
-不用 `npm install`，不用 API key，不用联网，不上传任何数据（学习档案在 `data/learners/`）。
+不用 `npm install`，不用 API key，不用联网，不上传任何数据（学习档案在 `data/learners/`，技能库在 `data/library/`）。
 
 ```bash
-npm test                # 核心引擎 + 内容完整性 + 传授评估 + 技能广场测试（8 个测试）
+npm test                # 核心引擎 + 内容完整性 + 传授评估 + 技能库合并测试（9 个测试）
 npm run demo            # 命令行走一遍完整学习闭环
 npm run mcp             # MCP stdio server（给 Claude/Cursor/WorkBuddy 等调用）
 ```
@@ -58,6 +58,7 @@ npm run mcp             # MCP stdio server（给 Claude/Cursor/WorkBuddy 等调�
 |---|---|
 | **是** | 18+ 的「学-讲-问-报-复」闭环：7 天成年人生存课（挂号、缴费、防骗、拍视频、问医生、查社保、让 AI 写东西）+ 向 100 节扩的课程 |
 | **是** | 另一条路「传授你的技能」：把你会的讲给学伴听，它按是什么 / 怎么做 / 容易错 / 为什么 / 举例五个维度评估、追问缺口，从你的原话摘出一张技能卡（`core/teach.mjs` + `POST /api/teach`） |
+| **是** | 一个越教越完善的「技能库」：同一个技能不管谁教，都会和主卡逐条对比、只补新的不重复，版本从 v1 升到 v2、v3……每次升级写清谁补了什么（`core/library.mjs`） |
 | **是** | 一个可解释的掌握度 + 复习调度引擎：BKT 掌握度、FSRS 复习、Thompson 采样选课、确定性盲区评分 |
 | **是** | 一个本地网页 + 一个 MCP server（`lingjing_next` / `lingjing_explain` / `lingjing_report`） |
 | **不是** | 答疑机器人、泛聊天陪伴、K12 提分工具、医疗/投资建议 |
@@ -87,7 +88,20 @@ npm run mcp             # MCP stdio server（给 Claude/Cursor/WorkBuddy 等调�
 |---|---|---|---|
 | **学习技能** | 看 3–5 分钟一课 → 用自己的话讲 | 按课程要点评盲区、更新 BKT / FSRS、排下一次复习 | `POST /api/explain` |
 | **传授你的技能** | 给技能起名 → 把自己会的讲给学伴听 | 五个维度查缺口、给追问、从原话摘出「一句话 / 关键步骤 / 避坑提醒 / 例子」技能卡 | `POST /api/teach` |
-| **技能广场** | 分享 / 导入一张技能卡，学别人的卡再讲一遍 | 技能卡 → 微课（要点从原话切关键词）；复述照样算 BKT / FSRS / 盲区报告；口令本地编解码、不经服务器 | `GET /api/market` · `POST /api/market/import` · `GET /api/market/share` · `POST /api/market/explain` |
+| **技能库** | 看技能库里每个技能现在第几版、多少人一起完善过 → 点「学这个技能」学主卡，或点「我也来教 / 补充」接着教一遍 | 每次传授自动并入技能库：标题归一化归并同技能 → 与主卡逐条对比（相似度去重、只补新的步骤/避坑/例子）→ 版本 +1 并记完善记录；主卡 → 微课，复述照样算 BKT / FSRS / 盲区报告 | `POST /api/teach` · `GET /api/library` · `GET /api/library/item?key=` · `POST /api/market/explain`（`cardId: "lib:<key>"`） |
+
+对比合并默认是**确定性规则**（零依赖、零费用、可复现）：去标点归一化、包含关系与二元组 Jaccard ≥ 0.5 判重，主卡最多保留 10 个步骤 / 8 条避坑。
+
+**可选的大模型对比**：如果配置了任意 OpenAI 兼容接口（例如本地 Ollama，或你已有的兼容网关，不花钱、不强制），合并前会先请它对比主卡与新卡、输出更清楚的合并结果；调用失败、超时（8 秒）或没配置时自动退回确定性规则，功能不受影响。
+
+```bash
+# 可选：启用大模型对比合并（不配也能用）
+LINGJING_LLM_BASE_URL=http://127.0.0.1:11434/v1
+LINGJING_LLM_MODEL=qwen2.5:7b
+LINGJING_LLM_API_KEY=        # 本地 Ollama 可留空
+# 可选：技能库文件位置
+LINGJING_LIBRARY_FILE=D:\path\to\skills.json
+```
 
 传授技能同样是确定性规则评估（不调大模型、可复现）：步骤、避坑、例子都从用户原话里摘，不编造；传授记录计入连续学习天数，显示在「我的学习」里。
 
@@ -119,9 +133,11 @@ npm run mcp             # MCP stdio server（给 Claude/Cursor/WorkBuddy 等调�
 │   ├── bandit.mjs            # Thompson 采样
 │   ├── rubric.mjs            # 盲区评估（确定性）
 │   ├── teach.mjs             # 传授技能评估（五维 + 追问 + 技能卡）
-│   ├── market.mjs            # 技能广场：技能卡→微课、LJ1- 分享口令、关键词切分
+│   ├── market.mjs            # 技能卡→微课、关键词切分（LJ1- 口令编解码保留兼容）
+│   ├── library.mjs           # 技能库：同技能归并、相似去重、合并升级、版本历史、可选大模型对比
 │   ├── engine.mjs            # 选课 / 提交讲解 / 总报告
 │   └── store.mjs             # 本地 JSON 学习档案
+├── data/                     # 运行数据：学习档案 learners/、技能库 library/skills.json（已 gitignore）
 ├── content/lessons/*.json    # 7 天成年人生存课（可继续加课）
 ├── public/                   # 大字低门槛网页（index/app/style）
 ├── mcp/                      # MCP stdio server
@@ -158,7 +174,7 @@ node mcp/lingjing-classroom-mcp.js
 
 ## 路线图
 
-- **Phase 0（本仓库 v2.3.0）**：引擎 + 7 课 + 大字网页双入口（学习技能 / 传授你的技能）+ 技能广场（人传人微课、LJ1- 分享口令）+ 顶部返回键 + MCP + 测试 + 规划。
+- **Phase 0（本仓库 v2.4.0）**：引擎 + 7 课 + 大字网页双入口（学习技能 / 传授你的技能）+ 技能库（同一技能众人共建、对比合并 v1→v2→v3，大模型对比可选、默认确定性规则）+ 顶部返回键 + MCP + 测试 + 规划。
 - **Phase 1（1–4 周）**：30 人 7 天体验营；Brier 自校准；学习报告图片导出；21 课（加简历/面试、Excel、写邮件、租房合同、公积金）。
 - **Phase 2（2–3 月）**：100 课；微信小程序/分享；高校、职校、企业班级版 + 教师端；接入灵数。
 - **Phase 3（6–12 月）**：10 个合作点、1000+ 学员；开放课程格式；发布「18+ 成人学习盲区」数据白皮书。

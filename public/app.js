@@ -4,7 +4,7 @@ const learner = params.get("learner") || "default";
 
 const state = { lesson: null, confidence: 2, lastText: "", teachTitle: "", lastTeach: null, market: [], marketCard: null };
 
-const SCREENS = ["home", "loading", "learn", "explain", "report", "teach-start", "teach-write", "teach-card", "market", "card-learn"];
+const SCREENS = ["home", "loading", "learn", "explain", "report", "teach-start", "teach-write", "teach-card", "market", "library-item", "card-learn"];
 function show(name) {
   for (const s of SCREENS) $("screen-" + s).classList.toggle("hidden", s !== name);
   window.scrollTo({ top: 0, behavior: "instant" });
@@ -213,31 +213,55 @@ function renderTeachCard(data) {
   $("card-probes").innerHTML = (data.probes || []).map((q) => `<li>${esc(q)}</li>`).join("");
   $("card-completeness").textContent = `学伴估计：技能卡完整度 ${Math.round(data.completeness * 100)}%`;
   $("card-dimensions").textContent = `讲到的维度：${(data.covered || []).map((d) => d.label).join("、") || "还没有"}`;
+
+  const lib = data.library;
+  const noteEl = $("card-library-note");
+  if (lib) {
+    const added = lib.added || {};
+    const parts = [];
+    if (lib.isNew) {
+      parts.push(`已收进技能库 · 第 1 版（你是第一个教「${lib.title}」的人）`);
+    } else {
+      parts.push(`已并入技能库「${lib.title}」· 现在第 ${lib.version} 版，${lib.contributors} 位传授者一起完善`);
+      if (lib.changed) {
+        const what = [];
+        if (added.oneLine?.length) what.push("一句话");
+        if (added.steps?.length) what.push(`步骤 ${added.steps.length} 条`);
+        if (added.pitfalls?.length) what.push(`避坑 ${added.pitfalls.length} 条`);
+        if (added.example?.length) what.push("例子");
+        parts.push(what.length ? `你这次补上了：${what.join("、")}` : "你让这个技能的表达更完整了");
+      } else {
+        parts.push("技能库里已有的内容你都讲到了，这次没有新增");
+      }
+    }
+    noteEl.textContent = parts.join("；");
+  } else {
+    noteEl.textContent = "";
+  }
 }
 
-/* ============ 技能广场（人传人微课） ============ */
+/* ============ 技能库（同一技能众人共建、越教越完善） ============ */
 
-function renderMarket(cards) {
-  state.market = cards || [];
+function renderLibrary(skills) {
+  state.market = skills || [];
   const box = $("market-list");
   if (!state.market.length) {
     box.innerHTML =
-      '<p class="muted-p">广场上还没有技能卡。回首页选「传授你的技能」当第一个老师；或者粘贴朋友发来的 LJ1- 口令，把他的技能收下。</p>';
+      '<p class="muted-p">技能库还是空的。回首页选「传授你的技能」，随便教一门你会的，它就会成为技能库的第 1 号技能；以后再有人教同一个技能，就会在主卡上继续补全。</p>';
     return;
   }
   box.innerHTML = state.market
     .map(
-      (c) => `
+      (s) => `
       <div class="market-item">
         <div class="market-item-head">
-          <b>${esc(c.title)}</b>
-          <span class="market-tag">${c.mine ? "我传授的" : "来自 " + esc(c.author)}</span>
+          <b>${esc(s.title)}</b>
+          <span class="market-tag">第 ${s.version} 版</span>
         </div>
-        <p class="market-desc">${esc(c.card?.oneLine || "（这张卡只留了步骤）")}</p>
-        <div class="market-meta">完整度 ${Math.round((c.completeness || 0) * 100)}% · ${c.stepCount || 0} 个步骤</div>
+        <p class="market-desc">${esc(s.oneLine || "（还没有一句话介绍，等大家来补）")}</p>
+        <div class="market-meta">${s.contributions} 次传授 · ${s.contributors} 位传授者 · ${s.stepCount} 个步骤 · ${s.pitfallCount} 条避坑</div>
         <div class="row wrap market-actions">
-          <button class="primary market-btn" data-learn="${esc(c.id)}" type="button">学这张卡 →</button>
-          <button class="ghost market-btn" data-share="${esc(c.id)}" type="button">分享口令</button>
+          <button class="primary market-btn" data-open="${esc(s.key)}" type="button">看这个技能 →</button>
         </div>
       </div>`,
     )
@@ -245,27 +269,53 @@ function renderMarket(cards) {
 }
 
 async function openMarket() {
-  $("import-error").textContent = "";
-  $("import-msg").textContent = "";
-  $("share-box").classList.add("hidden");
   show("market");
   try {
-    const data = await api(`/api/market?learner=${encodeURIComponent(learner)}`);
-    renderMarket(data.cards);
+    const data = await api("/api/library");
+    renderLibrary(data.skills);
   } catch (err) {
     $("market-list").innerHTML = `<p class="error">${esc(err.message)}</p>`;
   }
 }
 
-function openCardLearn(id) {
-  const c = state.market.find((x) => x.id === id);
-  if (!c) return;
+async function openLibraryItem(key) {
+  try {
+    const data = await api(`/api/library/item?key=${encodeURIComponent(key)}`);
+    state.libraryItem = data.skill;
+    renderLibraryItem(data.skill);
+    show("library-item");
+  } catch (err) {
+    $("market-list").innerHTML = `<p class="error">${esc(err.message)}</p>`;
+    show("market");
+  }
+}
+
+function renderLibraryItem(s) {
+  const card = s.card || {};
+  $("lib-item-title").textContent = s.title;
+  $("lib-item-meta").textContent = `第 ${s.version} 版 · ${s.contributions} 次传授 · ${(s.contributors || []).length} 位传授者一起完善`;
+  $("lib-item-oneline").textContent = card.oneLine || "";
+  const steps = card.steps || [];
+  $("lib-item-steps-wrap").hidden = steps.length === 0;
+  $("lib-item-steps").innerHTML = steps.map((x) => `<li>${esc(x)}</li>`).join("");
+  const pitfalls = card.pitfalls || [];
+  $("lib-item-pitfalls-wrap").hidden = pitfalls.length === 0;
+  $("lib-item-pitfalls").innerHTML = pitfalls.map((x) => `<li>${esc(x)}</li>`).join("");
+  $("lib-item-example-wrap").hidden = !card.example;
+  $("lib-item-example").textContent = card.example || "";
+  const hist = (s.history || []).slice().reverse();
+  $("lib-item-history").innerHTML = hist
+    .map((h) => `<li><b>v${h.version}</b> ${esc(h.note || "")}<span class="hint-line">${fmtDate(h.at)}</span></li>`)
+    .join("");
+}
+
+function renderCardLearn(c) {
   state.marketCard = c;
-  $("card-learn-kicker").textContent = c.mine ? "技能卡微课 · 我传授的" : `技能卡微课 · 来自 ${c.author}`;
+  $("card-learn-kicker").textContent = c.kicker || "技能卡微课";
   $("card-learn-title").textContent = c.title;
   $("card-learn-hook").textContent = c.card?.oneLine || "";
   const blocks = [];
-  if (c.card?.steps?.length) blocks.push({ h: "关键步骤", p: c.card.steps.map((s, i) => `${i + 1}. ${s}`).join("\n") });
+  if (c.card?.steps?.length) blocks.push({ h: "关键步骤", p: c.card.steps.map((x, i) => `${i + 1}. ${x}`).join("\n") });
   if (c.card?.pitfalls?.length) blocks.push({ h: "避坑提醒", p: c.card.pitfalls.join("\n") });
   if (c.card?.example) blocks.push({ h: "场景 / 例子", p: c.card.example });
   $("card-learn-body").innerHTML = blocks
@@ -274,55 +324,29 @@ function openCardLearn(id) {
   show("card-learn");
 }
 
+function openLibraryLearn() {
+  const s = state.libraryItem;
+  if (!s) return;
+  renderCardLearn({
+    id: "lib:" + s.key,
+    title: s.title,
+    kicker: `技能库第 ${s.version} 版 · ${s.contributions} 次传授共建`,
+    card: s.card || {},
+  });
+}
+
+function contributeToLibraryFromDetail() {
+  const s = state.libraryItem;
+  if (!s) return;
+  $("teach-title").value = s.title;
+  openTeachStart();
+}
+
 function startCardExplain() {
   const c = state.marketCard;
   if (!c) return;
   state.lesson = { id: c.id, title: c.title, isCard: true };
   openExplain("");
-}
-
-async function shareCard(id) {
-  try {
-    const data = await api(`/api/market/share?learner=${encodeURIComponent(learner)}&id=${encodeURIComponent(id)}`);
-    $("share-code").value = data.code;
-    $("share-box").classList.remove("hidden");
-    $("share-box").scrollIntoView({ behavior: "smooth", block: "center" });
-    try {
-      await navigator.clipboard.writeText(data.code);
-      $("import-msg").textContent = `「${data.title}」的分享口令已复制，发给朋友就行。`;
-    } catch {
-      $("import-msg").textContent = `「${data.title}」的分享口令在下面，复制发给朋友就行。`;
-    }
-  } catch (err) {
-    $("import-error").textContent = err.message;
-  }
-}
-
-async function importCard() {
-  const code = $("import-code").value.trim();
-  $("import-error").textContent = "";
-  $("import-msg").textContent = "";
-  if (!code) {
-    $("import-error").textContent = "先把朋友发来的 LJ1- 口令粘贴进来。";
-    return;
-  }
-  const btn = $("btn-import");
-  btn.disabled = true;
-  btn.textContent = "正在收下……";
-  try {
-    const data = await api("/api/market/import", {
-      method: "POST",
-      body: JSON.stringify({ learner, code }),
-    });
-    $("import-msg").textContent = data.message || "已收下。";
-    $("import-code").value = "";
-    renderMarket(data.cards);
-  } catch (err) {
-    $("import-error").textContent = err.message;
-  } finally {
-    btn.disabled = false;
-    btn.textContent = "收下这张技能卡";
-  }
 }
 
 /* ============ 通用：语音输入 ============ */
@@ -463,17 +487,25 @@ function init() {
     show("teach-start");
   });
 
-  // 技能广场（人传人微课）
+  // 技能库（同一技能众人共建）
   $("btn-open-market").addEventListener("click", openMarket);
   $("btn-back-market").addEventListener("click", () => show("home"));
-  $("btn-back-card-learn").addEventListener("click", openMarket);
+  $("btn-back-card-learn").addEventListener("click", () => {
+    const c = state.marketCard;
+    if (c && c.id.startsWith("lib:") && state.libraryItem) {
+      renderLibraryItem(state.libraryItem);
+      show("library-item");
+    } else {
+      openMarket();
+    }
+  });
   $("btn-card-learned").addEventListener("click", startCardExplain);
-  $("btn-import").addEventListener("click", importCard);
+  $("btn-back-library-item").addEventListener("click", openMarket);
+  $("btn-lib-learn").addEventListener("click", openLibraryLearn);
+  $("btn-lib-contribute").addEventListener("click", contributeToLibraryFromDetail);
   $("market-list").addEventListener("click", (e) => {
-    const learn = e.target.closest("button[data-learn]");
-    if (learn) return openCardLearn(learn.dataset.learn);
-    const share = e.target.closest("button[data-share]");
-    if (share) return shareCard(share.dataset.share);
+    const open = e.target.closest("button[data-open]");
+    if (open) return openLibraryItem(open.dataset.open);
     return undefined;
   });
 
