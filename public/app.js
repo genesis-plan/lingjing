@@ -2,9 +2,9 @@ const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const learner = params.get("learner") || "default";
 
-const state = { lesson: null, confidence: 2, lastText: "", teachTitle: "", lastTeach: null, market: [], marketCard: null };
+const state = { lesson: null, confidence: 2, lastText: "", teachTitle: "", lastTeach: null, market: [], marketCard: null, libraryItem: null, reportContext: null, probeSeq: 0 };
 
-const SCREENS = ["home", "loading", "learn", "explain", "report", "teach-start", "teach-write", "teach-card", "market", "library-item", "card-learn"];
+const SCREENS = ["home", "loading", "learn", "explain", "report", "teach-start", "teach-write", "teach-card", "market", "library-item", "card-learn", "llm"];
 function show(name) {
   for (const s of SCREENS) $("screen-" + s).classList.toggle("hidden", s !== name);
   window.scrollTo({ top: 0, behavior: "instant" });
@@ -76,6 +76,12 @@ function openExplain(prefill = "") {
 }
 
 function renderReport(data) {
+  const l = state.lesson || {};
+  state.reportContext = l.isCard ? { cardId: l.id } : { lessonId: l.id };
+  $("coach-hint").hidden = true;
+  $("coach-hint").textContent = "";
+  $("btn-coach").disabled = false;
+  $("btn-coach").textContent = "让教练点拨一下";
   $("report-title").textContent = `「${data.lessonTitle}」`;
   $("report-grade").textContent = data.gradeLabel;
   $("report-summary").textContent = data.summary;
@@ -132,6 +138,34 @@ async function submitExplanation() {
   } finally {
     btn.disabled = false;
     btn.textContent = "提交，让学伴追问";
+  }
+}
+
+async function askCoach() {
+  const ctx = state.reportContext;
+  if (!ctx) return;
+  const btn = $("btn-coach");
+  const out = $("coach-hint");
+  btn.disabled = true;
+  btn.textContent = "教练在想怎么点拨你……";
+  try {
+    const data = await api("/api/coach", {
+      method: "POST",
+      body: JSON.stringify({ learner, text: state.lastText || "", ...ctx }),
+    });
+    if (data.usedLLM && data.hint) {
+      out.textContent = data.hint;
+      out.hidden = false;
+    } else {
+      out.textContent = "还没有接入大模型。到首页下面点「模型设置」接入本地模型或你自己的接口后，教练就能针对你的盲区点拨了。";
+      out.hidden = false;
+    }
+  } catch (err) {
+    out.textContent = err.message;
+    out.hidden = false;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "再点拨一次";
   }
 }
 
@@ -238,6 +272,31 @@ function renderTeachCard(data) {
   } else {
     noteEl.textContent = "";
   }
+  enhanceTeachProbes(data);
+}
+
+async function enhanceTeachProbes(data) {
+  const seq = ++state.probeSeq;
+  const tip = $("card-probes-tip");
+  tip.textContent = "正在结合你的原话，想更贴切的追问……";
+  try {
+    const r = await api("/api/teach/probes", {
+      method: "POST",
+      body: JSON.stringify({
+        title: data.title,
+        text: state.lastTeach?.text || "",
+        card: data.card || {},
+        missing: (data.missing || []).map((m) => m.label || m),
+      }),
+    });
+    if (seq !== state.probeSeq) return;
+    if (r.usedLLM && Array.isArray(r.probes) && r.probes.length >= 2) {
+      $("card-probes").innerHTML = r.probes.map((q) => `<li>${esc(q)}</li>`).join("");
+    }
+    tip.textContent = "";
+  } catch {
+    if (seq === state.probeSeq) tip.textContent = "";
+  }
 }
 
 /* ============ 技能库（同一技能众人共建、越教越完善） ============ */
@@ -305,8 +364,58 @@ function renderLibraryItem(s) {
   $("lib-item-example").textContent = card.example || "";
   const hist = (s.history || []).slice().reverse();
   $("lib-item-history").innerHTML = hist
-    .map((h) => `<li><b>v${h.version}</b> ${esc(h.note || "")}<span class="hint-line">${fmtDate(h.at)}</span></li>`)
+    .map((h) => {
+      const conflict = Array.isArray(h.conflicts) && h.conflicts.length
+        ? `<span class="hint-line">说法有分歧：${h.conflicts.map(esc).join("；")}</span>`
+        : "";
+      return `<li><b>v${h.version}</b> ${esc(h.note || "")}${conflict}<span class="hint-line">${fmtDate(h.at)}</span></li>`;
+    })
     .join("");
+  renderQc(s.qc || null);
+}
+
+function renderQc(qc) {
+  const box = $("lib-qc-result");
+  const btn = $("btn-lib-qc");
+  btn.textContent = qc ? "重新体检" : "体检这个技能";
+  if (!qc) {
+    box.hidden = true;
+    box.innerHTML = "";
+    return;
+  }
+  const flags = qc.flags || [];
+  box.innerHTML = `
+    <p class="qc-summary ${qc.ok ? "ok" : "warn"}">${qc.ok ? "✓ " : "⚠ "}${esc(qc.summary || (qc.ok ? "未发现问题" : "发现需要留意的地方"))}</p>
+    ${flags.length ? `<ul class="qc-flags">${flags.map((f) => `<li><b>${esc(f.type)}</b> ${esc(f.message)}</li>`).join("")}</ul>` : ""}
+    <p class="hint-line">${fmtDate(qc.checkedAt)} 检查${qc.model ? " · " + esc(qc.model) : ""}</p>`;
+  box.hidden = false;
+}
+
+async function askQc() {
+  const s = state.libraryItem;
+  if (!s) return;
+  const btn = $("btn-lib-qc");
+  btn.disabled = true;
+  btn.textContent = "正在体检……";
+  try {
+    const data = await api("/api/library/qc", { method: "POST", body: JSON.stringify({ key: s.key }) });
+    if (data.usedLLM && data.qc) {
+      s.qc = data.qc;
+      renderQc(data.qc);
+    } else {
+      const box = $("lib-qc-result");
+      box.innerHTML = '<p class="qc-summary warn">还没有接入大模型。到首页下面点「模型设置」接入后就能给技能库做体检了。</p>';
+      box.hidden = false;
+      btn.textContent = "体检这个技能";
+    }
+  } catch (err) {
+    const box = $("lib-qc-result");
+    box.textContent = err.message;
+    box.hidden = false;
+    btn.textContent = "体检这个技能";
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 function renderCardLearn(c) {
@@ -442,6 +551,89 @@ async function openOverall() {
   }
 }
 
+/* ============ 模型设置 ============ */
+
+function renderLlmStatus(s) {
+  const dot = $("llm-status-dot");
+  dot.classList.toggle("on", Boolean(s.enabled));
+  dot.classList.toggle("off", !s.enabled);
+  if (s.enabled) {
+    $("llm-status").textContent = `已接入 · ${s.sourceLabel} · ${s.modelLabel || s.model}`;
+  } else if (s.localAvailable) {
+    $("llm-status").textContent = `未启用 · 本机检测到模型 ${s.localModelLabel || s.localModel}，勾选启用即可`;
+  } else {
+    $("llm-status").textContent = "未接入 · 没检测到本机模型；可在下面填写你已有的兼容接口";
+  }
+}
+
+async function openLlm() {
+  show("llm");
+  $("llm-msg").textContent = "正在检查模型状态……";
+  try {
+    const s = await api("/api/llm");
+    state.llm = s;
+    renderLlmStatus(s);
+    $("llm-enabled").checked = Boolean(s.enabled);
+    $("llm-base").value = s.baseUrl || "http://127.0.0.1:11434/v1";
+    $("llm-model").value = s.model || "";
+    $("llm-key").value = "";
+    $("llm-key").placeholder = s.hasKey ? `已保存（${s.keyMasked}），留空不改` : "可选，本地模型不用填";
+    $("llm-msg").textContent = s.localAvailable && !s.model ? `本机可用模型：${(s.localModels || []).join("、")}` : "";
+  } catch (err) {
+    $("llm-msg").textContent = err.message;
+  }
+}
+
+async function saveLlm() {
+  const btn = $("btn-llm-save");
+  btn.disabled = true;
+  btn.textContent = "正在保存并测试……";
+  try {
+    const data = await api("/api/llm/config", {
+      method: "POST",
+      body: JSON.stringify({
+        enabled: $("llm-enabled").checked,
+        baseUrl: $("llm-base").value.trim(),
+        model: $("llm-model").value.trim(),
+        apiKey: $("llm-key").value,
+      }),
+    });
+    state.llm = data.status;
+    renderLlmStatus(data.status);
+    $("llm-key").value = "";
+    if (data.status.hasKey) $("llm-key").placeholder = `已保存（${data.status.keyMasked}），留空不改`;
+    if (!data.status.enabled) {
+      $("llm-msg").textContent = "已保存：大模型增强已关闭，产品按本地规则运行。";
+    } else if (data.test?.ok) {
+      $("llm-msg").textContent = `已保存并连通：${data.status.modelLabel || data.status.model}（${data.test.ms} 毫秒）`;
+    } else if (data.test) {
+      $("llm-msg").textContent = `已保存，但连接测试没通过：${data.test.error}`;
+    } else {
+      $("llm-msg").textContent = "已保存。";
+    }
+  } catch (err) {
+    $("llm-msg").textContent = err.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "保存并测试连接";
+  }
+}
+
+async function testLlm() {
+  const btn = $("btn-llm-test");
+  btn.disabled = true;
+  btn.textContent = "正在测试……";
+  try {
+    const r = await api("/api/llm/test", { method: "POST", body: JSON.stringify({}) });
+    $("llm-msg").textContent = r.ok ? `连接正常：${r.modelLabel || r.model}（${r.ms} 毫秒）` : `没连通：${r.error}`;
+  } catch (err) {
+    $("llm-msg").textContent = err.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "只测试当前配置";
+  }
+}
+
 /* ============ 启动 ============ */
 
 function init() {
@@ -503,11 +695,19 @@ function init() {
   $("btn-back-library-item").addEventListener("click", openMarket);
   $("btn-lib-learn").addEventListener("click", openLibraryLearn);
   $("btn-lib-contribute").addEventListener("click", contributeToLibraryFromDetail);
+  $("btn-lib-qc").addEventListener("click", askQc);
   $("market-list").addEventListener("click", (e) => {
     const open = e.target.closest("button[data-open]");
     if (open) return openLibraryItem(open.dataset.open);
     return undefined;
   });
+
+  // 模型设置 & 学伴教练
+  $("btn-coach").addEventListener("click", askCoach);
+  $("btn-open-llm").addEventListener("click", openLlm);
+  $("btn-back-llm").addEventListener("click", () => show("home"));
+  $("btn-llm-save").addEventListener("click", saveLlm);
+  $("btn-llm-test").addEventListener("click", testLlm);
 
   // 我的学习
   $("btn-report").addEventListener("click", openOverall);

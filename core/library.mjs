@@ -19,6 +19,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cardToLesson } from "./market.mjs";
+import { getLlmConfig, llmChat, parseJsonLoose } from "./llm.mjs";
 
 const ROOT_DIR = fileURLToPath(new URL("..", import.meta.url));
 
@@ -57,6 +58,11 @@ export function similarText(a, b) {
   if (A.size < 2 || B.size < 2) return false;
   let inter = 0;
   for (const x of A) if (B.has(x)) inter += 1;
+  // 短句（如避坑）：语序一换二元组 Jaccard 就偏低，改用 Dice 系数更稳
+  if (na.length <= 20 && nb.length <= 20) {
+    const dice = (2 * inter) / (A.size + B.size);
+    if (dice >= 0.45) return true;
+  }
   const union = A.size + B.size - inter;
   return union > 0 && inter / union >= 0.5;
 }
@@ -72,6 +78,46 @@ function dedupeMerge(existing, incoming) {
     added.push(text);
   }
   return { merged, added };
+}
+
+/**
+ * 洗一遍技能卡：去掉口头连接词、同一列表内近重复、以及步骤和避坑互相重复的句子
+ * （同一句话如果既是步骤又踩了坑，只保留在避坑里）
+ */
+export function cleanCard(card) {
+  const strip = (s) => String(s || "").trim().replace(/^(还有|另外|注意|记住|最后提醒|对了)[，,：:\s]*/u, "").trim();
+  // 跨字段去重用“基本就是同一句”的标准：避免步骤里只是含了一个短避坑小句就被整条删掉
+  const essentiallySame = (a, b) => {
+    const na = normStep(a);
+    const nb = normStep(b);
+    if (!na || !nb) return false;
+    if (na === nb) return true;
+    const min = Math.min(na.length, nb.length);
+    const max = Math.max(na.length, nb.length);
+    return min / max >= 0.75 && similarText(a, b);
+  };
+  const oneLine = strip(card?.oneLine || "").slice(0, 200);
+  const pitfalls = [];
+  for (const raw of card?.pitfalls || []) {
+    const t = strip(raw);
+    if (t.length < 2) continue;
+    if (pitfalls.some((p) => similarText(p, t))) continue;
+    pitfalls.push(t);
+  }
+  const steps = [];
+  for (const raw of card?.steps || []) {
+    const t = strip(raw);
+    if (t.length < 2) continue;
+    if (steps.some((x) => similarText(x, t))) continue;
+    if (pitfalls.some((p) => essentiallySame(p, t))) continue;
+    steps.push(t);
+  }
+  return {
+    oneLine,
+    steps: steps.slice(0, 10),
+    pitfalls: pitfalls.slice(0, 8),
+    example: strip(card?.example || "").slice(0, 400),
+  };
 }
 
 export function emptyLibrary() {
@@ -98,16 +144,17 @@ export function saveLibrary(lib, file = libraryFile()) {
 
 /** 确定性对比：拿新教的卡和技能库里的主卡逐条比，产出合并后的主卡 + 这次新增了什么 */
 export function compareContribution(entry, card) {
-  const master = entry?.card || { oneLine: "", steps: [], pitfalls: [], example: "" };
+  const master = entry?.card ? cleanCard(entry.card) : { oneLine: "", steps: [], pitfalls: [], example: "" };
+  const next = cleanCard(card || {});
   const masterSteps = master.steps || [];
   const masterPitfalls = master.pitfalls || [];
   const masterOne = master.oneLine || "";
   const masterExample = master.example || "";
 
-  const steps = dedupeMerge(masterSteps, card.steps || []);
-  const pitfalls = dedupeMerge(masterPitfalls, card.pitfalls || []);
+  const steps = dedupeMerge(masterSteps, next.steps || []);
+  const pitfalls = dedupeMerge(masterPitfalls, next.pitfalls || []);
 
-  const inOne = (card.oneLine || "").trim();
+  const inOne = (next.oneLine || "").trim();
   let oneLine = masterOne;
   let oneLineAdded = "";
   if (!masterOne && inOne) {
@@ -118,7 +165,7 @@ export function compareContribution(entry, card) {
     oneLineAdded = inOne;
   }
 
-  const inExample = (card.example || "").trim();
+  const inExample = (next.example || "").trim();
   let example = masterExample;
   let exampleAdded = "";
   if (!masterExample && inExample) {
@@ -167,12 +214,7 @@ export function mergeEntry(lib, { title, card, author = "匿名同学", at = new
   const key = normTitle(title) || `skill-${Date.now()}`;
   const displayTitle = String(title || "").trim().slice(0, 40) || "未命名技能";
   const prev = lib.skills[key];
-  const cleanCard = {
-    oneLine: String(card.oneLine || "").trim(),
-    steps: (card.steps || []).map((s) => String(s).trim()).filter(Boolean),
-    pitfalls: (card.pitfalls || []).map((s) => String(s).trim()).filter(Boolean),
-    example: String(card.example || "").trim(),
-  };
+  const cleanCardInput = cleanCard(card);
 
   if (!prev) {
     const entry = {
@@ -183,7 +225,7 @@ export function mergeEntry(lib, { title, card, author = "匿名同学", at = new
       contributions: 1,
       createdAt: at,
       updatedAt: at,
-      card: cleanCard,
+      card: cleanCardInput,
       history: [
         {
           version: 1,
@@ -192,10 +234,10 @@ export function mergeEntry(lib, { title, card, author = "匿名同学", at = new
           kind: "create",
           mergedBy,
           added: {
-            oneLine: cleanCard.oneLine ? [cleanCard.oneLine] : [],
-            steps: cleanCard.steps,
-            pitfalls: cleanCard.pitfalls,
-            example: cleanCard.example ? [cleanCard.example] : [],
+            oneLine: cleanCardInput.oneLine ? [cleanCardInput.oneLine] : [],
+            steps: cleanCardInput.steps,
+            pitfalls: cleanCardInput.pitfalls,
+            example: cleanCardInput.example ? [cleanCardInput.example] : [],
           },
           note: `${author} 创建了这个技能（第 1 版）`,
         },
@@ -205,7 +247,7 @@ export function mergeEntry(lib, { title, card, author = "匿名同学", at = new
     return { entry, isNew: true, changed: true, added: entry.history[0].added, note: entry.history[0].note };
   }
 
-  const diff = compareContribution(prev, cleanCard);
+  const diff = compareContribution(prev, cleanCardInput);
   if (!prev.contributors.includes(author)) prev.contributors.push(author);
   prev.contributions = (prev.contributions || 1) + 1;
   prev.updatedAt = at;
@@ -242,52 +284,58 @@ export function mergeEntry(lib, { title, card, author = "匿名同学", at = new
   return { entry: prev, isNew: false, changed: true, added: diff.added, note };
 }
 
-/* ===== 可选：OpenAI 兼容大模型对比合并（未配置/失败时走确定性对比） ===== */
+/* ===== 可选：大模型对比合并（未配置/失败/超时时退回确定性对比） ===== */
 
-export function llmConfig() {
-  const base = process.env.LINGJING_LLM_BASE_URL;
-  const model = process.env.LINGJING_LLM_MODEL;
-  if (!base || !model) return null;
-  return { base: base.replace(/\/$/, ""), model, key: process.env.LINGJING_LLM_API_KEY || "" };
-}
-
-export async function llmMergeCard({ title, master, incoming, cfg, timeoutMs = 8000 }) {
-  try {
-    const system =
-      "你是技能库的编辑。给你同一个技能的【主卡】和【新卡】，请对比并合并成一张更完善的技能卡：" +
-      "重复的只留一条（保留更清楚的说法），新卡里主卡没有的步骤、避坑、例子要补进来，不要编造两张卡都没有的内容。" +
-      "只输出 JSON：{\"oneLine\":\"一句话\",\"steps\":[\"...\"],\"pitfalls\":[\"...\"],\"example\":\"...\",\"note\":\"一句话说明这次补了什么\"}";
-    const user = JSON.stringify({ title, master, incoming });
-    const res = await fetch(`${cfg.base}/chat/completions`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...(cfg.key ? { Authorization: `Bearer ${cfg.key}` } : {}) },
-      body: JSON.stringify({
-        model: cfg.model,
-        temperature: 0,
-        messages: [
-          { role: "system", content: system },
-          { role: "user", content: user },
-        ],
-      }),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    const text = data?.choices?.[0]?.message?.content || "";
-    const m = text.match(/\{[\s\S]*\}/);
-    const obj = JSON.parse(m ? m[0] : text);
-    const arr = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && x.trim()).map((x) => x.trim().slice(0, 300)).slice(0, 10) : []);
-    const card = {
-      oneLine: String(obj.oneLine || "").trim().slice(0, 200),
-      steps: arr(obj.steps),
-      pitfalls: arr(obj.pitfalls),
-      example: String(obj.example || "").trim().slice(0, 400),
-    };
-    if (!card.oneLine && card.steps.length === 0) return null;
-    return { card, note: String(obj.note || "").trim().slice(0, 80) };
-  } catch {
-    return null;
-  }
+/**
+ * 技能库编辑智能体：把主卡与新卡合并成更完善的一张卡。
+ * 约束：只许用两张卡里已有的事实，不许编造；矛盾不擅自裁决，写进 conflicts。
+ */
+export async function llmMergeCard({ title, master, incoming, cfg }) {
+  const timeoutMs = Number(process.env.LINGJING_LLM_TIMEOUT_MS || 60000);
+  const system =
+    "你是「技能库编辑」，不是作者。给你同一个技能的主卡和一位新传授者讲的卡（内容都来自普通人的原话摘要）。" +
+    "请对比并合并成一张更完善的主卡。规则：" +
+    "1) 只能使用两张卡里已有的事实，严禁编造、补充常识、夸大效果或改变原意；" +
+    "2) 意思相同或相近的步骤、避坑只留一条，保留说得更具体清楚的那句；" +
+    "3) 主卡没有的新步骤、新避坑、更好的例子、更完整的一句话要补进来；" +
+    "4) 两张卡有矛盾且无法判断谁对时，两条都保留，并在 conflicts 里用一句话说明分歧，不要自己裁决；" +
+    "5) 步骤最多 10 条、避坑最多 8 条，每条都是可直接照做的短句（尽量不超过 40 字）。" +
+    '只输出 JSON：{"oneLine":"一句话说清这个技能","steps":["..."],"pitfalls":["..."],"example":"一个例子或适用场景","conflicts":["..."],"note":"一句话说明这次补了什么"}';
+  const user = JSON.stringify({ 技能: title, 主卡: master, 新传授者讲的卡: incoming });
+  const text = await llmChat(
+    [
+      { role: "system", content: system },
+      { role: "user", content: user },
+    ],
+    { json: true, timeoutMs, maxTokens: 900, config: cfg },
+  );
+  if (!text) return null;
+  const obj = parseJsonLoose(text);
+  if (!obj) return null;
+  const arr = (v) =>
+    Array.isArray(v)
+      ? v.filter((x) => typeof x === "string" && x.trim()).map((x) => x.trim().slice(0, 200)).slice(0, 10)
+      : [];
+  const card = {
+    oneLine: String(obj.oneLine || "").trim().slice(0, 200),
+    steps: arr(obj.steps),
+    pitfalls: arr(obj.pitfalls).slice(0, 8),
+    example: String(obj.example || "").trim().slice(0, 400),
+  };
+  if (!card.oneLine && card.steps.length === 0) return null;
+  const conflicts = Array.isArray(obj.conflicts)
+    ? obj.conflicts.filter((x) => typeof x === "string" && x.trim()).map((x) => x.trim().slice(0, 120)).slice(0, 5)
+    : [];
+  // 小模型容易改写旧内容或照抄重复句：主卡已有的句子一律保留主卡原文，大模型只负责“补新”
+  const base = cleanCard(master || {});
+  const llmCard = cleanCard(card);
+  const stable = {
+    oneLine: base.oneLine || llmCard.oneLine,
+    steps: dedupeMerge(base.steps, llmCard.steps).merged.slice(0, 10),
+    pitfalls: dedupeMerge(base.pitfalls, llmCard.pitfalls).merged.slice(0, 8),
+    example: base.example || llmCard.example,
+  };
+  return { card: stable, note: String(obj.note || "").trim().slice(0, 80), conflicts };
 }
 
 /** 把一次传授合并进技能库文件（有配置时先请大模型对比，失败自动退回确定性对比） */
@@ -298,16 +346,23 @@ export async function contributeToLibrary({ title, card, author = "匿名同学"
   let incoming = card;
   let mergedBy = "rules";
   let llmNote = "";
-  const cfg = useLLM ? llmConfig() : null;
-  if (prev && cfg) {
+  let llmConflicts = [];
+  const cfg = useLLM ? await getLlmConfig() : null;
+  if (prev && cfg && cfg.enabled) {
     const llm = await llmMergeCard({ title, master: prev.card, incoming: card, cfg });
     if (llm) {
       incoming = llm.card;
       mergedBy = "llm";
       llmNote = llm.note;
+      llmConflicts = llm.conflicts || [];
     }
   }
   const result = mergeEntry(lib, { title, card: incoming, author, at, mergedBy, llmNote });
+  const last = result.entry.history[result.entry.history.length - 1];
+  if (mergedBy === "llm" && last) {
+    last.conflicts = llmConflicts;
+    result.conflicts = llmConflicts;
+  }
   if (result.isNew || result.changed || result.entry.contributions > 1) saveLibrary(lib);
   return result;
 }

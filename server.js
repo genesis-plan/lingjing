@@ -28,7 +28,12 @@ import {
   libraryList,
   libraryEntry,
   libraryLessons,
+  loadLibrary,
+  saveLibrary,
 } from "./core/library.mjs";
+import { publicLlmStatus, saveLlmConfig, testLlmConnection, getLlmConfig, modelDisplayName } from "./core/llm.mjs";
+import { llmTeachProbes, llmCoachHint, llmQualityCheck } from "./core/agents.mjs";
+import { evaluateExplanation } from "./core/rubric.mjs";
 
 const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const PUBLIC_DIR = path.join(ROOT, "public");
@@ -286,6 +291,99 @@ const server = http.createServer(async (req, res) => {
       const entry = libraryEntry(url.searchParams.get("key") || "");
       if (!entry) return sendJson(res, 404, { error: "技能库里没有这个技能" });
       return sendJson(res, 200, { skill: entry });
+    }
+
+    // ===== 大模型接入（可选增强：本地 Ollama 或任意 OpenAI 兼容接口） =====
+    if (req.method === "GET" && url.pathname === "/api/llm") {
+      return sendJson(res, 200, await publicLlmStatus());
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/llm/config") {
+      const body = await readBody(req);
+      saveLlmConfig({
+        enabled: body.enabled !== false,
+        baseUrl: typeof body.baseUrl === "string" ? body.baseUrl : "",
+        model: typeof body.model === "string" ? body.model : "",
+        apiKey: typeof body.apiKey === "string" ? body.apiKey : "",
+        keepKeyIfEmpty: body.clearKey !== true,
+      });
+      const status = await publicLlmStatus();
+      let test = null;
+      if (status.enabled) {
+        const cfg = await getLlmConfig();
+        if (cfg.enabled) test = await testLlmConnection(cfg, 25000);
+      }
+      return sendJson(res, 200, { status, test });
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/llm/test") {
+      const cfg = await getLlmConfig();
+      if (!cfg.enabled) return sendJson(res, 200, { ok: false, error: "还没有接入模型：先保存接口地址和模型名，或启动本地 Ollama" });
+      const test = await testLlmConnection(cfg, 25000);
+      return sendJson(res, 200, { ...test, model: cfg.model, modelLabel: modelDisplayName(cfg.model), source: cfg.source });
+    }
+
+    // 传授追问教练：针对没讲到的维度，结合原话生成 3 个具体追问
+    if (req.method === "POST" && url.pathname === "/api/teach/probes") {
+      const body = await readBody(req);
+      if (typeof body.title !== "string" || !body.title.trim()) return sendJson(res, 400, { error: "缺少技能名称" });
+      const result = await llmTeachProbes({
+        title: body.title.trim(),
+        text: typeof body.text === "string" ? body.text : "",
+        card: body.card && typeof body.card === "object" ? body.card : {},
+        missing: Array.isArray(body.missing) ? body.missing : [],
+      });
+      if (!result) return sendJson(res, 200, { probes: null, usedLLM: false });
+      return sendJson(res, 200, { probes: result.probes, usedLLM: true, model: result.model, modelLabel: result.modelLabel });
+    }
+
+    // 学伴教练：复述报告后，针对没讲到的要点给启发式点拨（不改分）
+    if (req.method === "POST" && url.pathname === "/api/coach") {
+      const body = await readBody(req);
+      const learner = learnerFrom(url, body);
+      const state = loadState(learner);
+      const text = typeof body.text === "string" ? body.text.trim() : "";
+      if (text.length < 2) return sendJson(res, 400, { error: "先讲两句再来问教练" });
+      let lesson = null;
+      if (body.lessonId) {
+        lesson = loadContent().find((l) => l.id === body.lessonId) || null;
+      } else if (body.cardId) {
+        const cardId = String(body.cardId);
+        let record = null;
+        if (cardId.startsWith("lib:")) {
+          const entry = libraryEntry(cardId.slice(4));
+          record = entry ? { id: "lib:" + entry.key, title: entry.title, card: entry.card } : null;
+        } else {
+          record = findCardRecord(state, cardId);
+        }
+        if (record) lesson = cardToLesson(record);
+      }
+      if (!lesson) return sendJson(res, 404, { error: "没有这一课或这张技能卡" });
+      const report = evaluateExplanation(lesson, text, 2);
+      const result = await llmCoachHint({
+        lessonTitle: lesson.title,
+        keyPoints: (lesson.keyPoints || []).map((k) => k.text),
+        missing: report.missing.map((m) => m.text),
+        userText: text,
+      });
+      if (!result) return sendJson(res, 200, { hint: null, usedLLM: false });
+      return sendJson(res, 200, { hint: result.hint, usedLLM: true, model: result.model, modelLabel: result.modelLabel, missingCount: report.missing.length });
+    }
+
+    // 技能库质检员：检查隐私、广告、高风险断言、前后矛盾（不改写内容）
+    if (req.method === "POST" && url.pathname === "/api/library/qc") {
+      const body = await readBody(req);
+      const key = typeof body.key === "string" ? body.key : "";
+      const entry = libraryEntry(key);
+      if (!entry) return sendJson(res, 404, { error: "技能库里没有这个技能" });
+      const qc = await llmQualityCheck({ title: entry.title, card: entry.card });
+      if (!qc) return sendJson(res, 200, { qc: null, usedLLM: false });
+      const lib = loadLibrary();
+      if (lib.skills[key]) {
+        lib.skills[key].qc = qc;
+        saveLibrary(lib);
+      }
+      return sendJson(res, 200, { qc, usedLLM: true });
     }
 
     if (req.method === "GET" && url.pathname === "/api/report") {

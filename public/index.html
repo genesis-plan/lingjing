@@ -47,6 +47,7 @@
 
       <p class="home-foot">不用登录 · 不上传 · 学习记录只存在你自己的电脑上</p>
       <button id="btn-open-market" class="market-link" type="button">✦ 技能库：同一个技能，大家越教越完善 →</button>
+      <button id="btn-open-llm" class="llm-link" type="button">⚙ 模型设置（可选：接入本地或自带的大模型）</button>
     </section>
 
     <!-- 学习技能：加载 -->
@@ -122,6 +123,13 @@
       <div class="report-block" id="report-misconception-wrap" hidden>
         <h3>这里要小心</h3>
         <ul id="report-misconceptions" class="missing"></ul>
+      </div>
+
+      <div class="report-block coach-block">
+        <h3>卡住了？让教练点拨一下</h3>
+        <p class="hint">根据你没讲到的要点，换个说法启发你，不直接给答案，也不改分数。</p>
+        <button id="btn-coach" class="ghost" type="button">让教练点拨一下</button>
+        <p id="coach-hint" class="coach-hint" hidden></p>
       </div>
 
       <div class="review-box">
@@ -211,6 +219,7 @@
       <div class="report-block">
         <h3>学伴还想问你</h3>
         <ol id="card-probes" class="probes"></ol>
+        <p id="card-probes-tip" class="hint-line"></p>
       </div>
 
       <div class="review-box">
@@ -263,6 +272,12 @@
         <h3>完善记录</h3>
         <ol id="lib-item-history" class="probes"></ol>
       </div>
+      <div class="report-block qc-block">
+        <h3>技能体检</h3>
+        <p class="hint">看看这张卡有没有隐私信息、广告引流、高风险说法或前后矛盾——只提示，不改内容。</p>
+        <button id="btn-lib-qc" class="ghost" type="button">体检这个技能</button>
+        <div id="lib-qc-result" class="qc-result" hidden></div>
+      </div>
       <div class="row wrap">
         <button id="btn-lib-learn" class="primary big" type="button">学这个技能 →</button>
         <button id="btn-lib-contribute" class="ghost big" type="button">我也来教 / 补充</button>
@@ -280,6 +295,29 @@
       <p class="goal">学完讲给学伴听，讲得清楚才算学会。</p>
       <div id="card-learn-body" class="teach"></div>
       <button id="btn-card-learned" class="primary big" type="button">我学会了，讲给学伴听</button>
+    </section>
+
+    <!-- 模型设置：可选的大模型增强 -->
+    <section id="screen-llm" class="card hidden">
+      <div class="row between top-row">
+        <div class="kicker">模型设置 · 可选增强</div>
+        <button id="btn-back-llm" class="ghost back-btn" type="button">← 返回首页</button>
+      </div>
+      <h2>接入大模型，让学伴更懂你</h2>
+      <p class="hint">不接入也能完整使用：评分、复习排期和技能库合并都由本地规则完成。接入后，学伴会在这些地方更强：对比合并同一个技能、按你没讲到的维度追问、复述后做启发式点拨、给技能库做体检。默认自动使用本机 Ollama 模型，零费用、数据不出这台电脑；也可以填你自己已有的 OpenAI 兼容接口。</p>
+      <div class="llm-status-box"><span id="llm-status-dot" class="dot"></span><span id="llm-status">正在检查……</span></div>
+      <label class="check-row"><input id="llm-enabled" type="checkbox" /> 启用大模型增强</label>
+      <label class="field-label" for="llm-base">接口地址（OpenAI 兼容，本地 Ollama 为 http://127.0.0.1:11434/v1）</label>
+      <input id="llm-base" class="text-input" type="text" placeholder="http://127.0.0.1:11434/v1" autocomplete="off" />
+      <label class="field-label" for="llm-model">模型名</label>
+      <input id="llm-model" class="text-input" type="text" placeholder="例如 qwen2.5:3b" autocomplete="off" />
+      <label class="field-label" for="llm-key">API Key（本地模型不用填；已保存过则留空表示不改）</label>
+      <input id="llm-key" class="text-input" type="password" placeholder="可选" autocomplete="off" />
+      <div class="row wrap">
+        <button id="btn-llm-save" class="primary big" type="button">保存并测试连接</button>
+        <button id="btn-llm-test" class="ghost big" type="button">只测试当前配置</button>
+      </div>
+      <p id="llm-msg" class="hint-line"></p>
     </section>
 
     <div id="modal-report" class="modal hidden" role="dialog" aria-modal="true" aria-label="我的学习">

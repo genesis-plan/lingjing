@@ -21,8 +21,11 @@ import {
   contributeToLibrary,
   libraryList,
   libraryLessons,
+  cleanCard,
 } from "../core/library.mjs";
+import { llmTeachProbes, llmCoachHint, llmQualityCheck } from "../core/agents.mjs";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 
@@ -284,4 +287,102 @@ test("技能库：同一个技能多人来教，对比合并后主卡从第 1 �
     else process.env.LINGJING_LIBRARY_FILE = prevEnv;
     try { fs.unlinkSync(tmp); } catch {}
   }
+});
+
+test("大模型接入：OpenAI 兼容接口下的合并/追问/教练/质检，失败可降级", async () => {
+  const srv = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      const j = JSON.parse(body || "{}");
+      const sys = j.messages?.[0]?.content || "";
+      let content;
+      if (sys.includes("技能库编辑")) {
+        content = "```json\n" + JSON.stringify({
+          oneLine: "把馅包进面皮里煮熟",
+          steps: ["和面醒二十分钟", "调肉馅", "擀成中间厚边上薄的圆皮", "对折捏紧收口", "下锅煮到浮起来"],
+          pitfalls: ["皮别擀太薄", "馅别放太多"],
+          example: "上次包白菜猪肉馅一个都没破",
+          conflicts: ["是否加鸡蛋，两位传授者说法不同"],
+          note: "去掉了重复步骤，补上了醒面和煮到浮起来的细节",
+        }) + "\n```";
+      } else if (sys.includes("技能传授教练")) {
+        content = JSON.stringify({ probes: ["你煮的时候水开了要点几次凉水？", "怎么判断饺子熟透了？", "皮擀多厚不容易破？"] });
+      } else if (sys.includes("学伴教练")) {
+        content = JSON.stringify({ hint: "想想你刚煮饺子时为什么要等它浮起来再点凉水——水温变化对皮和馅分别意味着什么？" });
+      } else if (sys.includes("质检员")) {
+        content = JSON.stringify({ ok: true, flags: [], summary: "未发现隐私、广告或高风险表述" });
+      } else {
+        content = JSON.stringify({ ok: true });
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+    });
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const port = srv.address().port;
+  const envKeys = ["LINGJING_LLM_BASE_URL", "LINGJING_LLM_MODEL", "LINGJING_LLM_API_KEY", "LINGJING_LIBRARY_FILE"];
+  const prev = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+  const tmp = path.join(os.tmpdir(), `lingjing-llm-test-${Date.now()}.json`);
+  process.env.LINGJING_LLM_BASE_URL = `http://127.0.0.1:${port}/v1`;
+  process.env.LINGJING_LLM_MODEL = "mock-model";
+  process.env.LINGJING_LLM_API_KEY = "test-key";
+  process.env.LINGJING_LIBRARY_FILE = tmp;
+  try {
+    await contributeToLibrary({ title: "包饺子", author: "小王", at: "2026-12-24T08:00:00.000Z", useLLM: false, card: { oneLine: "把馅包进面皮里煮熟", steps: ["和面醒面", "调肉馅", "擀皮", "包好下锅煮"], pitfalls: ["皮别擀太薄"], example: "" } });
+    const merged = await contributeToLibrary({ title: "包饺子", author: "小李", at: "2026-12-24T09:00:00.000Z", card: { oneLine: "把馅包进面皮里煮熟", steps: ["和面醒二十分钟", "擀成中间厚边上薄的圆皮", "下锅煮到浮起来"], pitfalls: ["馅别放太多"], example: "上次包白菜猪肉馅一个都没破" } });
+    assert.equal(merged.changed, true);
+    assert.equal(merged.entry.version, 2);
+    const hist = merged.entry.history[merged.entry.history.length - 1];
+    assert.equal(hist.mergedBy, "llm");
+    assert.ok(hist.note.includes("大模型对比后"));
+    assert.equal(hist.conflicts.length, 1);
+    assert.ok(merged.entry.card.steps.length >= 4);
+
+    const probes = await llmTeachProbes({ title: "包饺子", text: "先和面再包", card: merged.entry.card, missing: ["为什么", "举个例子"] });
+    assert.equal(probes.probes.length, 3);
+    assert.ok(probes.probes[0].includes("凉水"));
+
+    const hint = await llmCoachHint({ lessonTitle: "包饺子", keyPoints: ["和面醒面"], missing: ["煮到浮起来"], userText: "先和面再包" });
+    assert.ok(hint.hint.includes("浮起来"));
+
+    const qc = await llmQualityCheck({ title: "包饺子", card: merged.entry.card });
+    assert.equal(qc.ok, true);
+    assert.equal(qc.flags.length, 0);
+  } finally {
+    for (const k of envKeys) {
+      if (prev[k] === undefined) delete process.env[k];
+      else process.env[k] = prev[k];
+    }
+    try { fs.unlinkSync(tmp); } catch {}
+    await new Promise((r) => srv.close(r));
+  }
+});
+
+test("技能卡抽取与清洗：避坑只摘提醒小句、不整句复制步骤，跨字段不误删步骤", () => {
+  const ev = evaluateTeach({
+    title: "用手机拍清楚证件照",
+    text: "把身份证放在白纸上，找个光线亮的地方，手机正对着拍，别开闪光灯，拍完检查四个角都在画面里。",
+  });
+  assert.equal(ev.card.steps.length, 1);
+  assert.ok(ev.card.steps[0].includes("别开闪光灯"));
+  assert.deepEqual(ev.card.pitfalls, ["别开闪光灯"]);
+
+  const cleaned = cleanCard({
+    oneLine: "拍证件照",
+    steps: ["把身份证放在白纸上，手机正对着拍，别开闪光灯，拍完检查四个角都在画面里。"],
+    pitfalls: ["别开闪光灯"],
+    example: "",
+  });
+  assert.equal(cleaned.steps.length, 1, "步骤里含一个短避坑小句不应被整条删掉");
+  assert.equal(cleaned.pitfalls.length, 1);
+
+  const dup = cleanCard({
+    oneLine: "",
+    steps: ["别用热水淘米"],
+    pitfalls: ["别用热水淘米", "淘米别用热水"],
+    example: "",
+  });
+  assert.equal(dup.steps.length, 0, "整句和避坑重复的步骤去掉");
+  assert.equal(dup.pitfalls.length, 1, "语序不同的同义避坑合并成一条");
 });

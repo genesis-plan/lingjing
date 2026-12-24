@@ -100,27 +100,43 @@ export function evaluateTeach({ title, text }) {
 
   // 技能卡字段：全部从用户原话里摘，不编造
   const seqRe = /首先|先|第一|然后|接着|再|最后|之后|第二步|第三步/;
-  const pitRe = /注意|别|不要|不能|容易|坑|小心|千万|切记|误区/;
+  const pitRe = /注意|别|不要|不能|容易错|容易出|容易翻车|容易坏|坑|小心|千万|切记|误区/;
   const exRe = /比如|例如|适合|场景|上次|有一次|我当时|就像/;
+  const stripLead = (s) => String(s || "").trim().replace(/^(还有|另外|注意|记住|对了)[，,：:\s]*/u, "").trim();
 
-  // 定义句（是什么）只进「一句话」，不重复算成步骤
+  // 定义句（是什么）只进「一句话」，不重复算成步骤；举例子的话只进「例子」
   const defSentence = sentences.find((s) => DIMENSIONS[0].patterns.some((p) => p.test(s))) || "";
-  let steps = sentences
-    .filter((s) => s !== defSentence && seqRe.test(s))
-    .map((s) => clip(s, 90))
-    .slice(0, 6);
-  if (steps.length < 2) {
-    steps = sentences
-      .filter((s) => s !== defSentence)
-      .slice(0, 4)
-      .map((s) => clip(s, 90));
+  const exampleSentence = sentences.find((s) => s !== defSentence && exRe.test(s)) || "";
+  const bodySentences = sentences.filter((s) => s !== defSentence && s !== exampleSentence);
+  // 整句都是提醒（每一小句都在提醒、且没有步骤词）→ 只当避坑，不再混进步骤；夹在步骤里的提醒只摘提醒小句
+  const splitClauses = (s) => String(s || "").split(/[，,；;]/).map(stripLead).filter((c) => c.length >= 2);
+  const isWarningOnly = (s) => {
+    if (!pitRe.test(s) || seqRe.test(s)) return false;
+    const cls = splitClauses(s);
+    return cls.length > 0 && cls.every((c) => pitRe.test(c) || c.length < 3);
+  };
+  const stepCandidates = bodySentences.filter((s) => !isWarningOnly(s));
+  if (stepCandidates.length === 0 && bodySentences.length > 0) stepCandidates.push(bodySentences[0]); // 只有一句话时至少留一条步骤
+  const seqSteps = stepCandidates.filter((s) => seqRe.test(s));
+  const steps = (seqSteps.length >= 2 ? seqSteps : stepCandidates).slice(0, 6).map((s) => clip(stripLead(s), 90));
+
+  // 避坑：整句提醒直接用；步骤句里夹着的提醒，只摘出那个提醒小句，避免和步骤整句重复
+  const pitfalls = [];
+  const pushPit = (c) => {
+    const t = clip(stripLead(c), 90);
+    if (t.length >= 3 && !pitfalls.includes(t)) pitfalls.push(t);
+  };
+  for (const s of sentences) {
+    if (s === defSentence || !pitRe.test(s)) continue;
+    if (isWarningOnly(s)) {
+      pushPit(s);
+      continue;
+    }
+    const clauses = splitClauses(s).filter((c) => pitRe.test(c));
+    if (clauses.length) clauses.forEach(pushPit);
   }
-  const pitfalls = sentences
-    .filter((s) => pitRe.test(s))
-    .map((s) => clip(s, 90))
-    .filter((s, i, arr) => arr.indexOf(s) === i)
-    .slice(0, 4);
-  const example = sentences.find((s) => exRe.test(s)) || "";
+  const pitfallList = pitfalls.slice(0, 4);
+  const example = exampleSentence;
   const oneLine = clip(defSentence || sentences[0] || body, 60);
 
   const summary =
@@ -140,7 +156,7 @@ export function evaluateTeach({ title, text }) {
     card: {
       oneLine,
       steps,
-      pitfalls,
+      pitfalls: pitfallList,
       example,
       rawText: body,
     },

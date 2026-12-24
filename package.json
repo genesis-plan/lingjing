@@ -1,6 +1,6 @@
 {
   "name": "lingjing-learning-companion",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "mcpName": "io.github.genesis-plan/lingjing",
   "description": "灵境 · 智能学伴：给 18 岁以上每一个成年学习者的 AI 学伴——学一点、讲一遍、被追问、拿盲区报告。BKT + FSRS + Thompson 采样，零依赖本地运行。",
   "type": "module",
