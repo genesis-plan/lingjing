@@ -407,6 +407,7 @@ export function libraryList(lib = loadLibrary()) {
     .sort(
       (a, b) =>
         Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) ||
+        Number(a.pinOrder ?? 999) - Number(b.pinOrder ?? 999) ||
         String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")),
     )
     .map((e) => ({
@@ -419,6 +420,7 @@ export function libraryList(lib = loadLibrary()) {
       updatedAt: e.updatedAt,
       pinned: Boolean(e.pinned),
       official: Boolean(e.official),
+      pinLabel: e.pinLabel || (e.pinned ? "置顶" : ""),
       stepCount: e.card?.steps?.length || 0,
       pitfallCount: e.card?.pitfalls?.length || 0,
       oneLine: e.card?.oneLine || "",

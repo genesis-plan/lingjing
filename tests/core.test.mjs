@@ -876,3 +876,44 @@ test("技能库种子：首个技能「人工智能简单了解入门」随仓�
   assert.ok(intro.keyPoints.length >= 6);
   assert.ok(intro.teach.some((t) => t.h.includes("一句话")));
 });
+
+test("技能库种子：第 2 个技能「Python编程入门」整理自 30 课手册并排在首个技能之后", () => {
+  const seed = loadSeedLibrary();
+  const entry = seed.skills["Python编程入门"];
+  assert.ok(entry, "种子里应有第 2 个技能");
+  assert.equal(entry.title, "Python编程入门");
+  assert.equal(entry.pinned, true);
+  assert.equal(entry.pinOrder, 2);
+  assert.equal(entry.pinLabel, "第 2 个技能");
+  assert.equal(entry.version, 1);
+  assert.ok(entry.history[0].note.includes("第 1–30 课"), "应注明整理自 30 课手册");
+  assert.equal(entry.card.steps.length, 5, "步骤控制在 5 条");
+  assert.equal(entry.card.pitfalls.length, 3, "避坑控制在 3 条");
+  for (const s of entry.card.steps) assert.ok(s.length <= 60, `步骤太长：${s.length}`);
+  for (const p of entry.card.pitfalls) assert.ok(p.length <= 50, `避坑太长：${p.length}`);
+  assert.ok(entry.card.oneLine.length <= 60, "一句话介绍要短");
+  assert.ok(entry.card.example.length <= 140, "例子要短");
+  const cleaned = cleanCard(entry.card);
+  assert.equal(cleaned.steps.length, 5, "清洗规则不应误删 Python 步骤");
+  assert.equal(cleaned.pitfalls.length, 3, "清洗规则不应误删 Python 避坑");
+
+  const lib = emptyLibrary();
+  applyLibrarySeed(lib);
+  assert.equal(lib.skills["Python编程入门"].version, 1);
+  // 别人后来把它改到 v2，再加载种子不能覆盖
+  lib.skills["Python编程入门"].version = 2;
+  applyLibrarySeed(lib);
+  assert.equal(lib.skills["Python编程入门"].version, 2);
+
+  const list = libraryList(lib);
+  assert.equal(list[0].title, "人工智能简单了解入门");
+  assert.equal(list[0].pinLabel, "首个技能");
+  assert.equal(list[1].title, "Python编程入门");
+  assert.equal(list[1].pinLabel, "第 2 个技能");
+
+  const lessons = libraryLessons(lib);
+  const py = lessons.find((l) => l.title === "Python编程入门");
+  assert.ok(py, "Python 技能应能转成可学习的微课");
+  assert.ok(py.keyPoints.length >= 6);
+  assert.ok(py.teach.some((t) => t.h.includes("一句话")));
+});

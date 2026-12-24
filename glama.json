@@ -8,7 +8,7 @@
     "url": "https://github.com/genesis-plan/lingjing"
   },
   "license": "SEE LICENSE IN LICENSE",
-  "version": "2.9.1",
+  "version": "2.9.2",
   "mcpServers": {
     "lingjing-learning-companion": {
       "type": "stdio",

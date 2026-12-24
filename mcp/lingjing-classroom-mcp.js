@@ -20,7 +20,7 @@ import {
 } from "../core/engine.mjs";
 import { loadState, saveState, sanitizeLearnerId } from "../core/store.mjs";
 
-const VERSION = "2.9.1";
+const VERSION = "2.9.2";
 
 const TOOLS = [
   {
