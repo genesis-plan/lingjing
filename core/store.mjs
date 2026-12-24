@@ -28,6 +28,7 @@ export function newState(learnerId = "default") {
     skills: {},
     arms: {},
     taught: [],
+    imported: [],
     history: [],
   };
 }
@@ -47,6 +48,7 @@ export function loadState(learnerId) {
       skills: state.skills || {},
       arms: state.arms || {},
       taught: state.taught || [],
+      imported: state.imported || [],
       history: state.history || [],
     };
   } catch {

@@ -46,6 +46,7 @@
       </div>
 
       <p class="home-foot">不用登录 · 不上传 · 学习记录只存在你自己的电脑上</p>
+      <button id="btn-open-market" class="market-link" type="button">✦ 技能广场：学人传授的技能卡，或把你会的分享给朋友 →</button>
     </section>
 
     <!-- 学习技能：加载 -->
@@ -221,6 +222,43 @@
         <button id="btn-teach-again" class="ghost big" type="button">再补充一遍</button>
         <button id="btn-teach-done" class="primary big" type="button">回到首页</button>
       </div>
+    </section>
+
+    <!-- 技能广场：人传人微课 -->
+    <section id="screen-market" class="card hidden">
+      <div class="row between top-row">
+        <div class="kicker">技能广场 · 人传人</div>
+        <button id="btn-back-market" class="ghost back-btn" type="button">← 返回首页</button>
+      </div>
+      <h2>学一张人传授的技能卡</h2>
+      <p class="hint">这些课不是平台写的，是像你一样的人讲给学伴听之后留下的技能卡。学完讲一遍，学伴一样给你盲区报告。</p>
+      <div id="market-list" class="market-list"></div>
+
+      <div class="import-box">
+        <label class="field-label" for="import-code">朋友发来技能卡口令？粘贴到这里收下它</label>
+        <textarea id="import-code" rows="3" placeholder="粘贴一段 LJ1- 开头的口令"></textarea>
+        <button id="btn-import" class="ghost big" type="button">收下这张技能卡</button>
+        <p class="error" id="import-error"></p>
+        <p class="market-msg" id="import-msg"></p>
+      </div>
+
+      <div id="share-box" class="share-box hidden">
+        <p class="field-label">这张卡的分享口令（复制发给朋友，他粘贴到上面就能学）</p>
+        <textarea id="share-code" rows="4" readonly></textarea>
+      </div>
+    </section>
+
+    <!-- 学一张技能卡：看讲义 -->
+    <section id="screen-card-learn" class="card hidden">
+      <div class="row between top-row">
+        <div class="kicker" id="card-learn-kicker">技能卡微课</div>
+        <button id="btn-back-card-learn" class="ghost back-btn" type="button">← 返回广场</button>
+      </div>
+      <h1 id="card-learn-title"></h1>
+      <p class="hook" id="card-learn-hook"></p>
+      <p class="goal">学完讲给学伴听，讲得清楚才算学会。</p>
+      <div id="card-learn-body" class="teach"></div>
+      <button id="btn-card-learned" class="primary big" type="button">我学会了，讲给学伴听</button>
     </section>
 
     <div id="modal-report" class="modal hidden" role="dialog" aria-modal="true" aria-label="我的学习">

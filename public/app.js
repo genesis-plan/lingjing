@@ -2,9 +2,9 @@ const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const learner = params.get("learner") || "default";
 
-const state = { lesson: null, confidence: 2, lastText: "", teachTitle: "", lastTeach: null };
+const state = { lesson: null, confidence: 2, lastText: "", teachTitle: "", lastTeach: null, market: [], marketCard: null };
 
-const SCREENS = ["home", "loading", "learn", "explain", "report", "teach-start", "teach-write", "teach-card"];
+const SCREENS = ["home", "loading", "learn", "explain", "report", "teach-start", "teach-write", "teach-card", "market", "card-learn"];
 function show(name) {
   for (const s of SCREENS) $("screen-" + s).classList.toggle("hidden", s !== name);
   window.scrollTo({ top: 0, behavior: "instant" });
@@ -64,7 +64,7 @@ function renderLesson() {
 
 function openExplain(prefill = "") {
   const l = state.lesson;
-  $("explain-kicker").textContent = `第 ${l.day} 天 · ${l.title}`;
+  $("explain-kicker").textContent = l.isCard ? `技能卡微课 · ${l.title}` : `第 ${l.day} 天 · ${l.title}`;
   $("explain-prompts").innerHTML = [
     "今天这一课，最重要的是哪几件事？",
     "按顺序说：先做什么，然后做什么，最后做什么？",
@@ -115,14 +115,14 @@ async function submitExplanation() {
   btn.disabled = true;
   btn.textContent = "学伴在听……";
   try {
-    const data = await api("/api/explain", {
+    const isCard = Boolean(state.lesson.isCard);
+    const data = await api(isCard ? "/api/market/explain" : "/api/explain", {
       method: "POST",
-      body: JSON.stringify({
-        learner,
-        lessonId: state.lesson.id,
-        text,
-        confidence: state.confidence,
-      }),
+      body: JSON.stringify(
+        isCard
+          ? { learner, cardId: state.lesson.id, text, confidence: state.confidence }
+          : { learner, lessonId: state.lesson.id, text, confidence: state.confidence },
+      ),
     });
     state.lastText = text;
     renderReport(data);
@@ -213,6 +213,116 @@ function renderTeachCard(data) {
   $("card-probes").innerHTML = (data.probes || []).map((q) => `<li>${esc(q)}</li>`).join("");
   $("card-completeness").textContent = `学伴估计：技能卡完整度 ${Math.round(data.completeness * 100)}%`;
   $("card-dimensions").textContent = `讲到的维度：${(data.covered || []).map((d) => d.label).join("、") || "还没有"}`;
+}
+
+/* ============ 技能广场（人传人微课） ============ */
+
+function renderMarket(cards) {
+  state.market = cards || [];
+  const box = $("market-list");
+  if (!state.market.length) {
+    box.innerHTML =
+      '<p class="muted-p">广场上还没有技能卡。回首页选「传授你的技能」当第一个老师；或者粘贴朋友发来的 LJ1- 口令，把他的技能收下。</p>';
+    return;
+  }
+  box.innerHTML = state.market
+    .map(
+      (c) => `
+      <div class="market-item">
+        <div class="market-item-head">
+          <b>${esc(c.title)}</b>
+          <span class="market-tag">${c.mine ? "我传授的" : "来自 " + esc(c.author)}</span>
+        </div>
+        <p class="market-desc">${esc(c.card?.oneLine || "（这张卡只留了步骤）")}</p>
+        <div class="market-meta">完整度 ${Math.round((c.completeness || 0) * 100)}% · ${c.stepCount || 0} 个步骤</div>
+        <div class="row wrap market-actions">
+          <button class="primary market-btn" data-learn="${esc(c.id)}" type="button">学这张卡 →</button>
+          <button class="ghost market-btn" data-share="${esc(c.id)}" type="button">分享口令</button>
+        </div>
+      </div>`,
+    )
+    .join("");
+}
+
+async function openMarket() {
+  $("import-error").textContent = "";
+  $("import-msg").textContent = "";
+  $("share-box").classList.add("hidden");
+  show("market");
+  try {
+    const data = await api(`/api/market?learner=${encodeURIComponent(learner)}`);
+    renderMarket(data.cards);
+  } catch (err) {
+    $("market-list").innerHTML = `<p class="error">${esc(err.message)}</p>`;
+  }
+}
+
+function openCardLearn(id) {
+  const c = state.market.find((x) => x.id === id);
+  if (!c) return;
+  state.marketCard = c;
+  $("card-learn-kicker").textContent = c.mine ? "技能卡微课 · 我传授的" : `技能卡微课 · 来自 ${c.author}`;
+  $("card-learn-title").textContent = c.title;
+  $("card-learn-hook").textContent = c.card?.oneLine || "";
+  const blocks = [];
+  if (c.card?.steps?.length) blocks.push({ h: "关键步骤", p: c.card.steps.map((s, i) => `${i + 1}. ${s}`).join("\n") });
+  if (c.card?.pitfalls?.length) blocks.push({ h: "避坑提醒", p: c.card.pitfalls.join("\n") });
+  if (c.card?.example) blocks.push({ h: "场景 / 例子", p: c.card.example });
+  $("card-learn-body").innerHTML = blocks
+    .map((b) => `<section><h3>${esc(b.h)}</h3><p>${esc(b.p)}</p></section>`)
+    .join("");
+  show("card-learn");
+}
+
+function startCardExplain() {
+  const c = state.marketCard;
+  if (!c) return;
+  state.lesson = { id: c.id, title: c.title, isCard: true };
+  openExplain("");
+}
+
+async function shareCard(id) {
+  try {
+    const data = await api(`/api/market/share?learner=${encodeURIComponent(learner)}&id=${encodeURIComponent(id)}`);
+    $("share-code").value = data.code;
+    $("share-box").classList.remove("hidden");
+    $("share-box").scrollIntoView({ behavior: "smooth", block: "center" });
+    try {
+      await navigator.clipboard.writeText(data.code);
+      $("import-msg").textContent = `「${data.title}」的分享口令已复制，发给朋友就行。`;
+    } catch {
+      $("import-msg").textContent = `「${data.title}」的分享口令在下面，复制发给朋友就行。`;
+    }
+  } catch (err) {
+    $("import-error").textContent = err.message;
+  }
+}
+
+async function importCard() {
+  const code = $("import-code").value.trim();
+  $("import-error").textContent = "";
+  $("import-msg").textContent = "";
+  if (!code) {
+    $("import-error").textContent = "先把朋友发来的 LJ1- 口令粘贴进来。";
+    return;
+  }
+  const btn = $("btn-import");
+  btn.disabled = true;
+  btn.textContent = "正在收下……";
+  try {
+    const data = await api("/api/market/import", {
+      method: "POST",
+      body: JSON.stringify({ learner, code }),
+    });
+    $("import-msg").textContent = data.message || "已收下。";
+    $("import-code").value = "";
+    renderMarket(data.cards);
+  } catch (err) {
+    $("import-error").textContent = err.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "收下这张技能卡";
+  }
 }
 
 /* ============ 通用：语音输入 ============ */
@@ -351,6 +461,20 @@ function init() {
   $("btn-teach-write-back").addEventListener("click", () => {
     $("teach-start-error").textContent = "";
     show("teach-start");
+  });
+
+  // 技能广场（人传人微课）
+  $("btn-open-market").addEventListener("click", openMarket);
+  $("btn-back-market").addEventListener("click", () => show("home"));
+  $("btn-back-card-learn").addEventListener("click", openMarket);
+  $("btn-card-learned").addEventListener("click", startCardExplain);
+  $("btn-import").addEventListener("click", importCard);
+  $("market-list").addEventListener("click", (e) => {
+    const learn = e.target.closest("button[data-learn]");
+    if (learn) return openCardLearn(learn.dataset.learn);
+    const share = e.target.closest("button[data-share]");
+    if (share) return shareCard(share.dataset.share);
+    return undefined;
   });
 
   // 我的学习

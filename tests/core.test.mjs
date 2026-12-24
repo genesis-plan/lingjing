@@ -14,6 +14,7 @@ import {
 } from "../core/engine.mjs";
 import { newState } from "../core/store.mjs";
 import { evaluateTeach } from "../core/teach.mjs";
+import { cardToLesson, encodeShareCode, decodeShareCode, marketCards } from "../core/market.mjs";
 
 const NOW = new Date("2026-12-24T08:00:00Z");
 
@@ -156,4 +157,38 @@ test("传授技能：五维评估、缺口追问、从原话摘出技能卡", ()
   assert.ok(partial.completeness < 1);
   assert.ok(partial.summary.includes("还差"));
   assert.ok(partial.card.oneLine.length > 0);
+});
+test("技能广场：技能卡变微课、口令分享码可校验、学卡也能评分记掌握度", () => {
+  const fullText = "包饺子说白了就是把馅包进面皮里再煮熟。首先把面粉加水和成面团，醒二十分钟；然后调馅，肉馅里加葱姜、生抽和一点水，顺着一个方向搅；接着把面团擀成中间厚边上薄的圆皮；最后放馅对折，捏紧边，下锅煮到浮起来再点两次凉水。注意千万别把皮擀太薄，容易破；也别把馅放太多，收口会捏不住。比如上次我包白菜猪肉馅，皮留厚一点，一个都没破。";
+  const ev = evaluateTeach({ title: "包饺子", text: fullText });
+  const record = { id: "t-1", at: ev.at, title: ev.title, completeness: ev.completeness, card: ev.card };
+
+  const code = encodeShareCode(record);
+  assert.ok(code.startsWith("LJ1-"));
+  const decoded = decodeShareCode(code);
+  assert.equal(decoded.title, "包饺子");
+  assert.equal(decoded.card.steps.length, ev.card.steps.length);
+  assert.ok(decoded.card.pitfalls.length >= 1);
+  assert.throws(() => decodeShareCode("随便一串字"));
+  assert.throws(() => decodeShareCode("LJ1-!!!bad!!!"));
+
+  const lesson = cardToLesson(record);
+  assert.equal(lesson.id, "card:t-1");
+  assert.ok(lesson.keyPoints.length >= 4);
+  assert.ok(lesson.teach.length >= 2);
+
+  // 学这张卡并复述：应得分并更新掌握度/历史
+  const state = newState("market-test");
+  const r = submitExplanation(state, lesson, fullText, 2, NOW);
+  assert.ok(r.score > 0.5, `score=${r.score}`);
+  assert.ok(state.skills["card:t-1"].attempts === 1);
+  assert.ok(state.skills["card:t-1"].bkt.pKnown > 0.3);
+
+  // 广场列表：自己的卡 + 导入的卡
+  state.taught.push({ ...record, author: "我" });
+  state.imported.push({ id: "imp-1", title: "补胎", author: "朋友", at: ev.at, completeness: 0.6, card: { oneLine: "先找漏气点", steps: ["浇水看气泡"], pitfalls: [], example: "" } });
+  const cards = marketCards(state);
+  assert.equal(cards.length, 2);
+  assert.equal(cards[0].author, "朋友");
+  assert.ok(cards.some((c) => c.mine === true));
 });
