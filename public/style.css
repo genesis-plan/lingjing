@@ -153,7 +153,8 @@ textarea:focus { outline: none; border-color: var(--brand); }
 .home-foot { margin: 16px 0 0; text-align: center; color: var(--muted); font-size: 15px; }
 
 /* ===== 传授技能 ===== */
-.top-row { margin-bottom: 2px; }
+.top-row { margin-bottom: 2px; align-items: center; }
+.back-btn { min-height: 44px; padding: 6px 14px; font-size: 18px; border-radius: 12px; white-space: nowrap; flex-shrink: 0; }
 .link-btn {
   border: 0; background: none; color: var(--muted); font-size: 17px; padding: 6px 4px;
   text-decoration: underline; font: inherit;

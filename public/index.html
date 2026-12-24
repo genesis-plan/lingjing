@@ -57,7 +57,7 @@
     <section id="screen-learn" class="card hidden">
       <div class="row between top-row">
         <div class="kicker" id="lesson-kicker"></div>
-        <button id="btn-back-home-learn" class="link-btn" type="button">← 换一个</button>
+        <button id="btn-back-home-learn" class="ghost back-btn" type="button">← 返回首页</button>
       </div>
       <h1 id="lesson-title"></h1>
       <p class="hook" id="lesson-hook"></p>
@@ -69,7 +69,10 @@
 
     <!-- 学习技能：讲 -->
     <section id="screen-explain" class="card hidden">
-      <div class="kicker" id="explain-kicker"></div>
+      <div class="row between top-row">
+        <div class="kicker" id="explain-kicker"></div>
+        <button id="btn-back-explain" class="ghost back-btn" type="button">← 返回</button>
+      </div>
       <h2>轮到你讲给学伴听</h2>
       <p class="hint">不用背，也不用照着念。用你自己的话，把这一课讲清楚。</p>
       <ul class="prompt-list" id="explain-prompts"></ul>
@@ -92,7 +95,10 @@
 
     <!-- 学习技能：报 -->
     <section id="screen-report" class="card hidden">
-      <div class="kicker">学伴的反馈</div>
+      <div class="row between top-row">
+        <div class="kicker">学伴的反馈</div>
+        <button id="btn-back-report" class="ghost back-btn" type="button">← 返回首页</button>
+      </div>
       <h2 id="report-title"></h2>
       <p class="grade" id="report-grade"></p>
       <p class="summary" id="report-summary"></p>
@@ -130,7 +136,10 @@
 
     <!-- 传授技能：起名字 -->
     <section id="screen-teach-start" class="card hidden">
-      <div class="kicker">传授你的技能</div>
+      <div class="row between top-row">
+        <div class="kicker">传授你的技能</div>
+        <button id="btn-back-teach-start" class="ghost back-btn" type="button">← 返回</button>
+      </div>
       <h1>把你会的，教给学伴</h1>
       <p class="hint">不用写教程。选一门你熟悉的技能，待会儿用自己的话讲一遍，学伴帮你整理成一张技能卡。</p>
       <label class="field-label" for="teach-title">你想传授什么技能？</label>
@@ -147,7 +156,10 @@
 
     <!-- 传授技能：讲 -->
     <section id="screen-teach-write" class="card hidden">
-      <div class="kicker" id="teach-write-kicker">传授你的技能</div>
+      <div class="row between top-row">
+        <div class="kicker" id="teach-write-kicker">传授你的技能</div>
+        <button id="btn-back-teach" class="ghost back-btn" type="button">← 返回</button>
+      </div>
       <h2 id="teach-write-title"></h2>
       <p class="hint">想像你正在教一个完全没基础的新手。把这四件事讲清楚就够了，不用华丽，讲大白话。</p>
       <ul class="prompt-list">
@@ -168,7 +180,10 @@
 
     <!-- 传授技能：技能卡 -->
     <section id="screen-teach-card" class="card hidden">
-      <div class="kicker">学伴整理的技能卡</div>
+      <div class="row between top-row">
+        <div class="kicker">学伴整理的技能卡</div>
+        <button id="btn-back-teach-card" class="ghost back-btn" type="button">← 返回首页</button>
+      </div>
       <h2 id="card-title"></h2>
       <p class="grade" id="card-grade"></p>
       <p class="summary" id="card-summary"></p>

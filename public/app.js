@@ -320,6 +320,11 @@ function init() {
   $("btn-mode-teach").addEventListener("click", openTeachStart);
   $("btn-home").addEventListener("click", () => show("home"));
   $("btn-back-home-learn").addEventListener("click", () => show("home"));
+  $("btn-back-explain").addEventListener("click", () => (state.lesson ? show("learn") : show("home")));
+  $("btn-back-report").addEventListener("click", () => show("home"));
+  $("btn-back-teach-start").addEventListener("click", () => show("home"));
+  $("btn-back-teach").addEventListener("click", () => show("teach-start"));
+  $("btn-back-teach-card").addEventListener("click", () => show("home"));
 
   // 学习技能
   $("btn-learned").addEventListener("click", () => openExplain(""));
