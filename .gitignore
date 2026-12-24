@@ -1,49 +1,5 @@
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-build/
-dist/
-*.egg-info/
-.eggs/
-
-# 虚拟环境 / 隔离依赖目录
-.venv/
-venv/
-env/
-*_pkgs/
-
-# 本机配置 / 密钥
-.env
-.env.local
-*.pem
-*.key
-credentials*.md
-
-# 临时诊断 / 抽取脚本（过程产物）
-_page.js
-_diag*.js
-_*.log
-*.log
-
-# 合成自测数据（非真实机器人录制，不入库；真实数据按政策不保留）
-synthetic_lerobot.parquet
-
-# 编辑器与系统
-.vscode/
-.idea/
+node_modules/
+data/
 .DS_Store
-Thumbs.db
-
-# 课堂纪要产出目录
-sessions/
-# 预览/临时
-.ed
-*.edgeprof
-
-# 项目内部工作记忆（本地，不入库；避免每次改动都挂文档到仓库）
-.workbuddy/
-
-# docs/ 为面向使用者的主题文档，随仓库发布（README 的文档表指向它）
-# 注：内部设计 / 过程文档不入库，只留在本地 .workbuddy/reports/
+*.tmp
+*.log

@@ -1,0 +1,46 @@
+{
+  "name": "lingjing-learning-companion",
+  "version": "2.0.0",
+  "mcpName": "io.github.genesis-plan/lingjing",
+  "description": "灵境 · 智能学伴：面向 50+ 的 AI 学伴——学一点、讲一遍、被追问、拿盲区报告。BKT + FSRS + Thompson 采样，零依赖本地运行。",
+  "type": "module",
+  "bin": {
+    "lingjing-learning-companion": "./mcp/lingjing-classroom-mcp.js",
+    "lingjing-classroom-mcp": "./mcp/lingjing-classroom-mcp.js"
+  },
+  "files": [
+    "core",
+    "content",
+    "mcp",
+    "public",
+    "scripts",
+    "server.js",
+    "README.md",
+    "LICENSE",
+    "server.json"
+  ],
+  "scripts": {
+    "start": "node server.js",
+    "demo": "node scripts/demo.mjs",
+    "test": "node --test tests/core.test.mjs",
+    "mcp": "node mcp/lingjing-classroom-mcp.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "lingjing",
+    "灵境",
+    "智能学伴",
+    "银发学伴",
+    "learning-companion",
+    "mcp",
+    "spaced-repetition",
+    "fsrs",
+    "bkt",
+    "bayesian-knowledge-tracing",
+    "thompson-sampling",
+    "elderly"
+  ],
+  "license": "SEE LICENSE IN LICENSE"
+}

@@ -1,64 +1,47 @@
-# 灵境 LingJing · 课室 MCP
+# 灵境 · 智能学伴 MCP
 
-> 一间课室：人当老师，AI 当学生。你把知识/经验/技能教给 AI，它从各角度追问，课后交回**盲区**、**总结**和**可带走的卡**。
+MCP stdio server，零依赖、本地运行。给任何支持 MCP 的 Agent / 编排器一个「学伴」：
 
-灵境（LingJing）本身是一个网页课室产品（本地优先，不部署）。本仓库是它的 **MCP 接口包装**：让任意 AI Agent 通过 MCP stdio 直接开课室、授课、收反思。
+- 学：`lingjing_next` 取下一课（到期复习优先；否则 Thompson 采样选新课）
+- 讲：`lingjing_explain` 学习者用自己的话复述 → 返回盲区报告，并更新 BKT 掌握度 + FSRS 复习计划
+- 报：`lingjing_report` 学习者总报告
 
-## 快速开始
+## 启动
 
 ```bash
-npx lingjing-classroom-mcp
+node mcp/lingjing-classroom-mcp.js
 ```
 
-然后在支持 MCP 的客户端里添加（stdio）：
-
-```json
-{
-  "mcpServers": {
-    "lingjing": {
-      "command": "npx",
-      "args": ["lingjing-classroom-mcp"]
-    }
-  }
-}
-```
+在 MCP 客户端里配置（stdio）即可；数据默认落在 `data/learners/<learner_id>.json`，可用 `LINGJING_DATA_DIR` 改目录。
 
 ## 工具
 
-单网关工具，所有动作收编进一个 `lingjing` 工具，用 `action` 区分：
+### `lingjing_next`
+```json
+{ "learner_id": "default" }
+```
+返回：`{ reason, lesson: { id, day, title, hook, goal, minutes, teach, practice }, overall }`
 
-| `action` | `args` | 作用 |
-|---|---|---|
-| `start_session` | `{ title? }` | 开课室，返回 `sessionId` |
-| `teach` | `{ sessionId, content }` | 老师授课：把内容发给 AI 学生，返回苏格拉底式追问 |
-| `reflect` | `{ sessionId }` | 课后反思：返回盲区（未覆盖的认知维度）、总结、可带走的卡 |
-| `close_session` | `{ sessionId }` | 下课：关闭课室、清空会话并交回最终总结 |
-
-**调用示例（MCP `tools/call`）**
-
+### `lingjing_explain`
 ```json
 {
-  "jsonrpc": "2.0",
-  "id": 1,
-  "method": "tools/call",
-  "params": {
-    "name": "lingjing",
-    "arguments": {
-      "action": "teach",
-      "args": { "sessionId": "<上一步返回的 sessionId>", "content": "数学公式在计算时要注意边界值；因果关系导致结果变化，要区分相关和因果。" }
-    }
-  }
+  "learner_id": "default",
+  "lesson_id": "01-guahao",
+  "explanation": "挂号要先选对科室，拿不准就问导诊台；要带身份证或医保卡……",
+  "confidence": 2
 }
 ```
+返回：`score / covered / missing / probes / misconceptions / mastery / nextReviewInDays / summary`
 
-> 无效或已关闭的 `sessionId` 会走 fail-closed：返回 `isError` 报错，不会编造结论。
+### `lingjing_report`
+```json
+{ "learner_id": "default" }
+```
 
-## 设计说明
+## 设计
 
-- **确定性引擎**：无需 LLM、无需联网、可离线复现（与灵境 `server.js` 的「确定性兜底」一致）。配置真实 LLM 学生属于灵境本体能力，本 MCP 包装提供的是可审计的确定性课室循环。
-- **盲区判定**：基于 7 个认知维度（前提/假设、反例/边界、因果方向、不确定性/误差、适用范围/人群、长期演化、价值/责任）做覆盖度检查。
-- **诚实降级**：维度未覆盖即如实列为盲区，不编造结论。
-
-## 许可
-
-UNLICENSED —— 非商业免费，商业须版权人书面授权。详见 `LICENSE`。
+- **BKT**：`pKnown` 掌握度（Corbett & Anderson, 1995）
+- **FSRS**：`stability / difficulty / due` 复习调度（FSRS-5 默认权重的简化实现）
+- **Thompson 采样**：Beta-Bernoulli 后验，选下一门新课
+- **确定性盲区评估**：要点覆盖 + 复述充分度 + 结构化连接词，不依赖第二个大模型
+- **零外发**：不配 LLM 也能完整跑；学习记录只在本地

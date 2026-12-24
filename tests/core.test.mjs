@@ -1,0 +1,135 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { updateBKT, predictCorrect } from "../core/bkt.mjs";
+import { reviewFSRS, retrievability } from "../core/fsrs.mjs";
+import { sampleBeta, chooseByThompson } from "../core/bandit.mjs";
+import { evaluateExplanation } from "../core/rubric.mjs";
+import {
+  loadContent,
+  pickNext,
+  submitExplanation,
+  overallReport,
+  publicLesson,
+} from "../core/engine.mjs";
+import { newState } from "../core/store.mjs";
+
+const NOW = new Date("2026-12-24T08:00:00Z");
+
+test("BKT：答对/讲好会提升掌握度，讲砸会下降", () => {
+  const up = updateBKT({ pKnown: 0.3 }, 1);
+  const down = updateBKT({ pKnown: 0.3 }, 0);
+  assert.ok(up.pKnown > 0.3, `expected >0.3, got ${up.pKnown}`);
+  assert.ok(down.pKnown < 0.3, `expected <0.3, got ${down.pKnown}`);
+  assert.ok(predictCorrect(0.8) > predictCorrect(0.2));
+});
+
+test("FSRS：首次复习有稳定度与到期日，复习后稳定度上升", () => {
+  const first = reviewFSRS({}, 3, NOW);
+  assert.equal(first.reps, 1);
+  assert.ok(first.stability > 0);
+  assert.ok(first.intervalDays >= 1);
+  assert.ok(new Date(first.due).getTime() > NOW.getTime());
+
+  const later = reviewFSRS(first, 3, new Date(NOW.getTime() + 5 * 86400000));
+  assert.equal(later.reps, 2);
+  assert.ok(later.stability > first.stability);
+
+  const easy = reviewFSRS({}, 4, NOW);
+  const hard = reviewFSRS({}, 2, NOW);
+  assert.ok(easy.stability > hard.stability);
+
+  assert.ok(retrievability(0, 10) === 1);
+  assert.ok(retrievability(10, 10) > 0.85 && retrievability(10, 10) < 0.95);
+  assert.ok(retrievability(400, 10) < 0.2);
+});
+
+test("Thompson 采样：Beta 输出在 0~1，候选会被选中", () => {
+  for (let i = 0; i < 100; i += 1) {
+    const v = sampleBeta(2, 5);
+    assert.ok(v >= 0 && v <= 1);
+  }
+  const picked = chooseByThompson(
+    [
+      { id: "a", arm: { successes: 3, failures: 1 } },
+      { id: "b", arm: { successes: 0, failures: 0 } },
+      { id: "c", arm: { successes: 1, failures: 4 } },
+    ],
+    () => 0.5,
+  );
+  assert.ok(["a", "b", "c"].includes(picked.id));
+});
+
+test("盲区评估：讲到要点高分；空白低分；误区被标出", () => {
+  const lessons = loadContent();
+  const lesson = lessons[0];
+
+  const full = lesson.keyPoints.map((k) => k.text).join("；") + "。首先要知道这些，然后一步一步做，因为这样才能不跑空。";
+  const good = evaluateExplanation(lesson, full, 3);
+  assert.ok(good.score >= 0.8, `score=${good.score}`);
+  assert.equal(good.missing.length, 0);
+  assert.equal(good.probes.length, 3);
+  assert.ok(good.grade >= 3);
+
+  const empty = evaluateExplanation(lesson, "", 2);
+  assert.equal(empty.score, 0);
+  assert.equal(empty.missing.length, lesson.keyPoints.length);
+  assert.equal(empty.grade, 1);
+  assert.equal(empty.probes.length, 3);
+
+  const bad = evaluateExplanation(lesson, "不管什么病都挂专家号", 1);
+  assert.ok(bad.misconceptions.length >= 1);
+});
+
+test("学习引擎：新学员 → 推荐第 1 课 → 讲解后掌握度上升 → 报告正确", () => {
+  const lessons = loadContent();
+  const state = newState("test-learner");
+
+  const next = pickNext(state, lessons, NOW, { rng: () => 0.5 });
+  assert.equal(next.reason, "new");
+  assert.equal(next.lesson.id, lessons[0].id);
+
+  const pub = publicLesson(next.lesson, lessons);
+  assert.equal(pub.keyPoints, undefined);
+  assert.ok(pub.teach.length >= 3);
+
+  const full = next.lesson.keyPoints.map((k) => k.text).join("；") + "。先做这个，然后做那个，最后确认。";
+  const report = submitExplanation(state, next.lesson, full, 3, NOW);
+  assert.ok(report.score >= 0.8);
+  assert.ok(report.mastery > 0.2);
+  assert.ok(report.masteryDelta > 0);
+  assert.ok(report.nextReviewAt);
+  assert.ok(report.nextReviewInDays >= 1);
+
+  const all = overallReport(state, lessons, NOW);
+  assert.equal(all.learnedCount, 1);
+  assert.equal(all.historyCount, 1);
+  assert.equal(all.streakDays, 1);
+
+  // 同一天：没有到期复习 → 进入下一课
+  const next2 = pickNext(state, lessons, NOW, { rng: () => 0.5 });
+  assert.equal(next2.reason, "new");
+  assert.equal(next2.lesson.id, lessons[1].id);
+
+  // 30 天后：第 1 课到期，优先复习
+  const later = new Date(NOW.getTime() + 30 * 86400000);
+  const next3 = pickNext(state, lessons, later, { rng: () => 0.5 });
+  assert.equal(next3.reason, "review");
+  assert.equal(next3.lesson.id, next.lesson.id);
+});
+
+test("课程内容完整性：7 课、每课有要点/误区/追问", () => {
+  const lessons = loadContent();
+  assert.equal(lessons.length, 7);
+  for (const l of lessons) {
+    assert.ok(l.id && l.title && l.goal);
+    assert.ok(Array.isArray(l.teach) && l.teach.length >= 3);
+    assert.ok(l.keyPoints.length >= 3, `${l.id} keyPoints`);
+    assert.ok(l.misconceptions.length >= 1, `${l.id} misconceptions`);
+    const probeKps = new Set((l.probes || []).map((p) => p.kp));
+    for (const kp of l.keyPoints) {
+      assert.ok(probeKps.has(kp.id), `${l.id} missing probe for ${kp.id}`);
+      assert.ok(Array.isArray(kp.keywords) && kp.keywords.length >= 1);
+    }
+  }
+});

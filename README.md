@@ -1,177 +1,136 @@
-# 灵境 LingJing
+# 灵境 · 智能学伴（LingJing Learning Companion）
 
-[![License](https://img.shields.io/badge/license-非商业免费%20%2F%20商业须书面授权-blue)](LICENSE)
-[![Node](https://img.shields.io/badge/node-%E2%89%A522-brightgreen)](docs/02-使用指南.md)
-[![Deps](https://img.shields.io/badge/dependencies-0-brightgreen)](docs/04-技术参考.md)
-[![Core](https://img.shields.io/badge/core-%E7%A1%AE%E5%AE%9A%E6%80%A7%20%2F%20%E9%9D%9E%20LLM%E5%86%B3%E7%AD%96-green)](docs/03-设计思想.md)
+> **给 50+ 中国老人的 AI 学伴：不是给答案，而是让他们把学到的东西讲给 AI 听。**
+>
+> 学一点 → 讲一遍 → 被追问 → 拿盲区报告 → 按遗忘曲线再回来。
 
-> **一间虚拟课室：人类给 AI 上课，AI 当一面镜子。**
-> 人讲 → AI 多角追问 → 人答 → **人自判** → 带走你的思考、盲区与总结。
+[![Node](https://img.shields.io/badge/node-%E2%89%A520-brightgreen)](package.json)
+[![Deps](https://img.shields.io/badge/dependencies-0-brightgreen)](package.json)
+[![Tests](https://img.shields.io/badge/tests-6%20passing-green)](tests/core.test.mjs)
+[![Policy](https://img.shields.io/badge/%E5%8D%81%E4%BA%94%E4%BA%94-%E6%99%BA%E8%83%BD%E5%AD%A6%E4%BC%B4%20%2F%20%E9%93%B6%E5%8F%91%E7%BB%8F%E6%B5%8E-blue)](docs/00-最高水平规划.md)
 
-**English web version (no install, BYO-key):** <https://github.com/genesis-plan/lingjing/lingjing-en/> — three personal uses: self-learner comprehension checks, a private knowledge library, your own experience made queryable. No signup; your API key stays in your browser and is never sent to any server ([BYO-key app](https://github.com/genesis-plan/lingjing/lingjing-en/llm-byo.html)). Works with free models (OpenRouter free tier).
+> 2026-12-24 起，本仓库从旧版「AI 课室」（人给 AI 上课）**整体重构**为「智能学伴」：面向 50+ 的 AI 学习闭环。
+> 十五五纲要专栏 10 明确写着「创新智能学伴、智能教师等教学模式，深化精准教学、个性化学习、智能辅导等应用」——这个仓库就是把它做成一个具体产品。
 
-**角色契约**：人类是体验者（也是传授者），AI 是激发者；**AI 不学习、不评分、不判定，判定权永远归人。**
-这不是产品态度，是**架构不变量**——世界模型 `World = ⟨S, R, M, T⟩` 里根本不存在「学生 → 分数」这条边。
+---
+
+## 30 秒跑起来（零依赖，Node 20+）
+
+```bash
+node server.js          # → http://127.0.0.1:8080
+```
+
+浏览器打开后：看今天的课 → 点「学完了，我来讲给学伴听」→ 用自己的话讲（可语音）→ 收盲区报告 → 按 FSRS 计划复习。
+
+不用 `npm install`，不用 API key，不用联网，不上传任何数据（学习档案在 `data/learners/`）。
+
+```bash
+npm test                # 核心引擎 + 内容完整性测试（6 个测试）
+npm run demo            # 命令行走一遍完整学习闭环
+npm run mcp             # MCP stdio server（给 Claude/Cursor/WorkBuddy 等调用）
+```
+
+---
+
+## 它是什么 / 不是什么
 
 | | 说明 |
 |---|---|
-| **是** | 一间可以本机跑起来的虚拟课室；一名 AI 学生（**一面镜子** · 小明）按七类探测追着你问；课后给你「他问的 / 你答的」逐条并排清单 |
-| **不是** | 答疑机器人（它不答问）、评分 / 考核工具、知识库检索、情感陪伴产品，也不是公网可用的多租户服务 |
+| **是** | 50+ 的「学-讲-问-报-复」闭环：7 天体验营（挂号、缴费、防骗、拍视频、问医生、查养老金、让 AI 写东西）+ 7 节以后继续扩的 100 节课 |
+| **是** | 一个可解释的掌握度 + 复习调度引擎：BKT 掌握度、FSRS 复习、Thompson 采样选课、确定性盲区评分 |
+| **是** | 一个本地网页 + 一个 MCP server（`lingjing_next` / `lingjing_explain` / `lingjing_report`） |
+| **不是** | 答疑机器人、通用聊天陪伴、K12 提分工具、医疗/投资建议 |
+| **不是** | 大模型打分器：**不用第二个大模型当裁判**；评分由确定性 rubric 给出，可复现、可审计 |
 
 ---
 
-## 30 秒上手
+## 学习闭环
 
-**① 跑起来（零依赖，Node 22+）**
+```
+学（3–5 分钟，一课一个动作）
+  ↓
+讲（不背原文、不露要点答案；文字或语音，用自己的话）
+  ↓
+问（学伴按没讲到的要点给 3 个追问）
+  ↓
+报（讲到了什么 / 还差什么 / 误区 / 掌握度估计 / 下一次复习日期）
+  ↓
+复（FSRS 按遗忘曲线排期；到期先复习，再学新课）
+```
+
+---
+
+## 用了哪些成熟算法（组合，不原创）
+
+| 模块 | 算法 | 来源 | 代码 |
+|---|---|---|---|
+| 掌握度 | Bayesian Knowledge Tracing（BKT） | Corbett & Anderson, 1995 | `core/bkt.mjs` |
+| 复习调度 | FSRS-5 简化实现（稳定度/难度/可提取性） | open-spaced-repetition / FSRS | `core/fsrs.mjs` |
+| 选下一课 | Thompson 采样（Beta-Bernoulli 后验） | Thompson, 1933 | `core/bandit.mjs` |
+| 盲区评分 | 要点覆盖 + 复述充分度 + 结构词 − 误区 | 确定性 rubric | `core/rubric.mjs` |
+| 先修图 | DAG + 阈值 0.6 | 图算法 | `core/engine.mjs` |
+| 自校准/难度校准 | Brier 分数、Elo/IRT | 公开文献 | 路线图 Phase 1/2 |
+
+详细公式与参数：[docs/01-数学模型与算法.md](docs/01-数学模型与算法.md)
+
+---
+
+## 目录
+
+```
+.
+├── server.js                 # 零依赖本地网页服务（127.0.0.1:8080）
+├── core/
+│   ├── bkt.mjs               # BKT 掌握度
+│   ├── fsrs.mjs              # FSRS-lite 复习调度
+│   ├── bandit.mjs            # Thompson 采样
+│   ├── rubric.mjs            # 盲区评估（确定性）
+│   ├── engine.mjs            # 选课 / 提交讲解 / 总报告
+│   └── store.mjs             # 本地 JSON 学习档案
+├── content/lessons/*.json    # 7 天体验营课程（可继续加课）
+├── public/                   # 50+ 适老大字网页（index/app/style）
+├── mcp/                      # MCP stdio server
+├── scripts/demo.mjs          # 命令行演示
+├── tests/core.test.mjs       # node:test 单元测试
+└── docs/
+    ├── 00-最高水平规划.md     # 产品、市场、政策、架构、路线图
+    ├── 01-数学模型与算法.md   # BKT / FSRS / Thompson / rubric 公式
+    └── 02-内容体系.md         # 课程 JSON schema + 100 节地图
+```
+
+---
+
+## MCP（给 Agent 用）
 
 ```bash
-git clone https://github.com/genesis-plan/lingjing.git
-cd lingjing
-node server.js          # → http://localhost:8080
+node mcp/lingjing-classroom-mcp.js
 ```
 
-浏览器打开 <http://localhost:8080>（2D 课室）或 <http://localhost:8080/classroom3d.html>（3D 课室，Three.js 已本地化，离线可用）。
-再点 **`/`** 上的输入框，讲一段你熟悉的东西——课就开始。
+工具：
 
-> **不配任何密钥也能跑**：走确定性兜底语料，流程完整、体验降级、**全程零外发**。
+- `lingjing_next`：取下一课（到期复习优先，否则 Thompson 采样选新课；不提前泄露要点）
+- `lingjing_explain`：提交复述 → 盲区报告 + 更新 BKT/FSRS
+- `lingjing_report`：学习者总报告
 
-**② 想让 AI 学生说人话（可选，须自带 key）**
-
-```bash
-# 默认硅基流动（国内，数据不出境）；须自带 key
-LINGJING_LLM_PROVIDER=siliconflow LINGJING_SILICONFLOW_KEY=xxx node server.js
-
-# 或换其他境内提供商
-LINGJING_LLM_PROVIDER=zhipu LINGJING_ZHIPU_KEY=xxx node server.js
-
-# 仅当你明确要用境外 OpenRouter 时才指定（课堂文本将出境，须自担合规）
-LINGJING_LLM_PROVIDER=openrouter LINGJING_OR_KEY=sk-or-v1-xxx node server.js
-
-# 或换境内提供商（数据不出境）
-LINGJING_LLM_PROVIDER=zhipu       LINGJING_ZHIPU_KEY=xxx       node server.js
-LINGJING_LLM_PROVIDER=siliconflow LINGJING_SILICONFLOW_KEY=xxx node server.js
-LINGJING_LLM_PROVIDER=deepseek    LINGJING_DEEPSEEK_KEY=xxx    node server.js
-```
-
-**③ 看真实测试基线**
-
-```bash
-node tools/test_questioning.mjs     # 提问引擎（确定性提问规格）
-node tools/test_reflection.mjs      # 双稿制反思引擎
-node tools/test_weakpoint.mjs       # 薄弱点定位层（跨场景必不同）
-node tools/test_p0_wiring.mjs       # 盲区环端到端接线
-```
-
-完整 23 个测试的分类、依赖与真实通过数见 [02 · 使用指南](docs/02-使用指南.md#五测试与真实基线)。
+详见 [mcp/README.md](mcp/README.md)。
 
 ---
 
-## 能力边界（诚实声明）
+## 怎么加课
 
-| 维度 | 说明 |
-|---|---|
-| **判定** | 不做。任何"你答到了没有 / 学生懂没懂"的自动判定都**已被主动删除**（曾经实装过，标定发现是噪声） |
-| **学生的"理解度"** | 不存在这个量。我们不知道一个 AI 学生有没有"悟"（它没有脑子），所以从不声称知道 |
-| **AI 学生人数** | **1 名**（一面镜子）。2026-09-18 由"5 名学生分角色"改为一名——要的是照出缝的镜子，不是一群角色 |
-| **提问由谁决定** | **确定性层**决定"问什么、钉哪个口子"（薄弱点定位 + 提问规格）；LLM 只当"嗓音"负责把它说出口 |
-| **依赖** | 零第三方依赖（只用 Node 内置模块与浏览器标准 API） |
-| **数据** | 不留账号、不留手机号；课堂世界落 `sessions/`（已 gitignore）；配了 LLM 才外发文本，可切境内提供商或完全不配 |
-| **部署** | 自托管（本机 / 内网）。**无账号、无鉴权、无公网服务**；公网运营前须过合规清单（见 [06](docs/06-许可与合规.md)） |
-| **验证** | `tools/` 下 23 个自动化测试；**无 CI**（改动无自动守护，见 [07](docs/07-版本管理.md)） |
+在 `content/lessons/` 放一个新的 JSON（格式见 [docs/02-内容体系.md](docs/02-内容体系.md)）→ `npm test` → 自动出现在选课里，无需改代码。
 
-**不承诺**：AI 学生问出的话一定切中要害；任何"教育效果"。研究引用是我们的**设计依据**，不是"已达到该效果"的证据。
+## 路线图
+
+- **Phase 0（本仓库 v2.0.0）**：引擎 + 7 课 + 大字网页 + MCP + 测试 + 规划。
+- **Phase 1（1–4 周）**：30 人 7 天体验营；Brier 自校准；学习报告图片导出；21 课。
+- **Phase 2（2–3 月）**：100 课；微信小程序/分享；老年大学与社区班白标 + 教师端；接入灵数。
+- **Phase 3（6–12 月）**：10 个合作点、1000+ 学员；开放课程格式；发布银发 AI 学伴数据白皮书。
+
+详见 [docs/00-最高水平规划.md](docs/00-最高水平规划.md)。
 
 ---
 
-## 灵境 MCP · 给 AI Agent 的课室
+## 许可
 
-灵境除了本机网页课室，现已打包成 **MCP stdio server**（`lingjing-classroom-mcp`）——让任何支持 MCP 的 AI Agent / 编排器直接调用这间"课室"：人（或 Agent）讲授，灵境当学生追问，返回盲区与总结。
-
-**特性**：确定性引擎，**无需 LLM、无需联网、可离线复现**；fail-closed（无效会话直接报错）。与网页课室共享同一套"七类认知盲区"判定逻辑，但**不经过 LLM 嗓音层**，纯本地可复现。
-
-**一键接入（agents `npx` 即用）**
-
-```bash
-npx lingjing-classroom-mcp
-```
-
-单网关工具 `lingjing`：`action` ∈ `start_session`（开课）→ `teach`（讲授 + 苏格拉底追问）→ `reflect`（七维盲区 + 总结 + 卡片）→ `close_session`（收尾并清理）。完整用法见 [`mcp/README.md`](mcp/README.md)。
-
-**发现 / 分发**
-
-| 渠道 | 状态 |
-|---|---|
-| 官方 MCP Registry | `io.github.genesis-plan/lingjing` v1.0.2（active · isLatest） |
-| npm | [`lingjing-classroom-mcp`](https://www.npmjs.com/package/lingjing-classroom-mcp) @1.0.2 |
-| Glama / HiMCP / LobeHub | 待自动收录（本仓已含 `server.json`，目录爬到即显） |
-
-> 包源码在 [`mcp/`](mcp/)；Registry 条目与 npm 包版本一致。许可同本仓：非商业免费，商用须书面授权。
-
----
-
-## 文档
-
-| 文档 | 内容 |
-|---|---|
-| [01 · 产品作用](docs/01-产品作用.md) | 它是什么、给谁用、为什么不评分、能力与边界、对外口径红线 |
-| [02 · 使用指南](docs/02-使用指南.md) | 自托管上手、HTTP 接口、环境变量、LLM 配置、测试真实基线、常见问题 |
-| [03 · 设计思想](docs/03-设计思想.md) | 角色契约、盲区照见反思环、理论依据、**试过并删掉的东西**、防漂移红线 |
-| [04 · 技术参考](docs/04-技术参考.md) | 模块表、薄弱点定位层、提问引擎、双稿制反思、世界模型、LLM 接入、测试体系、已知问题 |
-| [05 · 应用场景](docs/05-应用场景.md) | 七类场景（经验萃取 / 费曼自测 / 团队交接 / 教学训练 / 专家访谈 / 研究对照 / 部署形态）与误用清单 |
-| [06 · 许可与合规](docs/06-许可与合规.md) | 授权现状（非商业免费 / 商用须授权）、数据实践与出境提示、公网运营前必须补的清单 |
-| [07 · 版本管理](docs/07-版本管理.md) | 当前无版本号体系的原因、建议约定、发布一致性清单、兼容性承诺 |
-| [08 · 项目历史](docs/08-项目历史.md) | 从物理定律学习到虚拟课室的完整沿革，含被推翻的方向与被删除的功能 |
-| [09 · 数学框架](docs/09-数学框架.md) | 设计期统一数学框架（灵境照见代数）——归档文档，实现以 04 为准 |
-| [10 · 方法论基座](docs/10-方法论基座.md) | 盲区照见反思环的方法论展开与证据基座——归档文档，实现以 04 为准 |
-
----
-
-## 结构
-
-```
-server.js            极简 HTTP 服务（SSE 流式课堂 + 静态资源 + 安全护栏）
-teacher.js           课堂编排：探针调度（薄弱点定向优先 + 轮转兜底）、纪要、finalize
-teaching.js          纯数学模型：薄弱点定位层 detectWeakPoints + 七类探测策略库
-questioning.js       TCMQ 确定性提问引擎（只产出"问句规格"，不产出文字）
-llm.js               LLM 连接器：多提供商 + 降级链 + 按功能组合管线
-world.js             世界模型 ⟨S,R,M,T⟩（公理3：人类＝外部输入；无"学生→分数"边）
-retention.js         匿名留存埋点（只给离线脚本读，绝不进用户屏幕）
-public/              课室前端（2D/3D）、双稿制反思、课后总结、跨课知识库、课前生产性失败
-tools/               23 个自动化测试 + 辅助脚本
-docs/                主题文档（本表）
-mcp/                 灵境 MCP stdio 包源码（给 AI Agent 的课室，见上）
-server.json          官方 MCP Registry 清单（目录/Glama/HiMCP 自动发现用）
-```
-
----
-
-## 许可（摘要）
-
-**非商业免费 + 商业须书面授权**（详见 [LICENSE](LICENSE)，**不是开源协议**）：
-
-- **非商业用途免费**：个人学习 / 研究 / 教学 / 评测；非营利组织与教育机构内部使用；年营收 ≤ 100 万元的团队内部评估（同时运行实例 ≤ 3 个）。**clone 到本地、用自己的模型密钥自托管运行，属于这一条**，不需要申请。须保留版权与许可声明。
-- **商业用途须事先取得书面授权**：以营利为目的的产品 / 服务 / 业务；以本软件对外提供付费培训、企业内训；通过 SaaS / 云 / API 对外提供能力（无论是否收费）；集成嵌入商业发行物；再分发 / 转授权 / 对外托管。
-- 「灵境 / LingJing」为版权方商标，本许可不授予商标使用权。
-
-完整条款见 [LICENSE](LICENSE)。
-
----
-
-## 商业授权怎么申请
-
-个人学习、研究、教学、评测，非营利组织与教育机构内部使用，以及年营收 ≤ 100 万元团队仅限内部评估（实例 ≤ 3 个），均属免费范围，不用走下面的流程。
-
-需要商用（用于营利产品、对外提供能力、嵌入商业发行物、再分发或托管）时：
-
-1. 发邮件到 **553420544@qq.com**（或在本仓库开 issue），说明公司或产品名称、使用场景、部署方式（托管 / 私有化）、预计用户量或调用量、是否对外分发。
-2. 我们回复对应档位（团队版 / 企业版 / 旗舰版）、授权范围与书面报价。
-3. 确认后签署《商业授权合同》（支持电子签），对公转账，开具「软件授权费 / 技术服务费」发票。
-
-收款只走对公账户，不使用个人收款码。
-
----
-
-## 联系
-
-- 授权 / 反馈：553420544@qq.com（亦可用仓库 Issues）
-- 版权方：广州红尘灵境（太白 / 邓其聪）
+见 [LICENSE](LICENSE)。非商业免费；商业使用须书面授权。
