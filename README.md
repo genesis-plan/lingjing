@@ -1,15 +1,15 @@
 # 灵境 · 智能学伴（LingJing Learning Companion）
 
-> **给 50+ 中国老人的 AI 学伴：不是给答案，而是让他们把学到的东西讲给 AI 听。**
+> **给 18 岁以上每一个想学点真东西的人的 AI 学伴：不是给答案，而是让你把学到的东西讲给 AI 听。**
 >
 > 学一点 → 讲一遍 → 被追问 → 拿盲区报告 → 按遗忘曲线再回来。
 
 [![Node](https://img.shields.io/badge/node-%E2%89%A520-brightgreen)](package.json)
 [![Deps](https://img.shields.io/badge/dependencies-0-brightgreen)](package.json)
 [![Tests](https://img.shields.io/badge/tests-6%20passing-green)](tests/core.test.mjs)
-[![Policy](https://img.shields.io/badge/%E5%8D%81%E4%BA%94%E4%BA%94-%E6%99%BA%E8%83%BD%E5%AD%A6%E4%BC%B4%20%2F%20%E9%93%B6%E5%8F%91%E7%BB%8F%E6%B5%8E-blue)](docs/00-最高水平规划.md)
+[![Policy](https://img.shields.io/badge/%E5%8D%81%E4%BA%94%E4%BA%94-%E6%99%BA%E8%83%BD%E5%AD%A6%E4%BC%B4%20%2F%20%E7%BB%88%E8%BA%AB%E5%AD%A6%E4%B9%A0-blue)](docs/00-最高水平规划.md)
 
-> 2026-12-24 起，本仓库从旧版「AI 课室」（人给 AI 上课）**整体重构**为「智能学伴」：面向 50+ 的 AI 学习闭环。
+> 2026-12-24 起，本仓库从旧版「AI 课室」（人给 AI 上课）**整体重构**为「智能学伴」：面向 **18 岁以上成年人**的 AI 学习闭环。
 > 十五五纲要专栏 10 明确写着「创新智能学伴、智能教师等教学模式，深化精准教学、个性化学习、智能辅导等应用」——这个仓库就是把它做成一个具体产品。
 
 ---
@@ -32,14 +32,27 @@ npm run mcp             # MCP stdio server（给 Claude/Cursor/WorkBuddy 等调�
 
 ---
 
+## 给谁用
+
+| 人群（18+，不设上限） | 典型问题 |
+|---|---|
+| 大学生 / 应届生 | 课听了、视频刷了，合上就忘；面试、写邮件、做表没人教 |
+| 职场新人（1–5 年） | 学了不会用，用的时候讲不出来；怕被 AI 替代 |
+| 转行者 / 新市民 / 灵活就业者 | 社保、公积金、租房合同、个税——没人系统讲 |
+| 40+ 再学习者、银发人群 | 想学 AI 不掉队，需要大字、慢节奏、不嫌你笨的学伴 |
+
+> 本产品只面向 18 岁及以上成年人；不做 K12、不做未成年人。
+
+---
+
 ## 它是什么 / 不是什么
 
 | | 说明 |
 |---|---|
-| **是** | 50+ 的「学-讲-问-报-复」闭环：7 天体验营（挂号、缴费、防骗、拍视频、问医生、查养老金、让 AI 写东西）+ 7 节以后继续扩的 100 节课 |
+| **是** | 18+ 的「学-讲-问-报-复」闭环：7 天成年人生存课（挂号、缴费、防骗、拍视频、问医生、查社保、让 AI 写东西）+ 向 100 节扩的课程 |
 | **是** | 一个可解释的掌握度 + 复习调度引擎：BKT 掌握度、FSRS 复习、Thompson 采样选课、确定性盲区评分 |
 | **是** | 一个本地网页 + 一个 MCP server（`lingjing_next` / `lingjing_explain` / `lingjing_report`） |
-| **不是** | 答疑机器人、通用聊天陪伴、K12 提分工具、医疗/投资建议 |
+| **不是** | 答疑机器人、泛聊天陪伴、K12 提分工具、医疗/投资建议 |
 | **不是** | 大模型打分器：**不用第二个大模型当裁判**；评分由确定性 rubric 给出，可复现、可审计 |
 
 ---
@@ -87,8 +100,8 @@ npm run mcp             # MCP stdio server（给 Claude/Cursor/WorkBuddy 等调�
 │   ├── rubric.mjs            # 盲区评估（确定性）
 │   ├── engine.mjs            # 选课 / 提交讲解 / 总报告
 │   └── store.mjs             # 本地 JSON 学习档案
-├── content/lessons/*.json    # 7 天体验营课程（可继续加课）
-├── public/                   # 50+ 适老大字网页（index/app/style）
+├── content/lessons/*.json    # 7 天成年人生存课（可继续加课）
+├── public/                   # 大字低门槛网页（index/app/style）
 ├── mcp/                      # MCP stdio server
 ├── scripts/demo.mjs          # 命令行演示
 ├── tests/core.test.mjs       # node:test 单元测试
@@ -123,9 +136,9 @@ node mcp/lingjing-classroom-mcp.js
 ## 路线图
 
 - **Phase 0（本仓库 v2.0.0）**：引擎 + 7 课 + 大字网页 + MCP + 测试 + 规划。
-- **Phase 1（1–4 周）**：30 人 7 天体验营；Brier 自校准；学习报告图片导出；21 课。
-- **Phase 2（2–3 月）**：100 课；微信小程序/分享；老年大学与社区班白标 + 教师端；接入灵数。
-- **Phase 3（6–12 月）**：10 个合作点、1000+ 学员；开放课程格式；发布银发 AI 学伴数据白皮书。
+- **Phase 1（1–4 周）**：30 人 7 天体验营；Brier 自校准；学习报告图片导出；21 课（加简历/面试、Excel、写邮件、租房合同、公积金）。
+- **Phase 2（2–3 月）**：100 课；微信小程序/分享；高校、职校、企业班级版 + 教师端；接入灵数。
+- **Phase 3（6–12 月）**：10 个合作点、1000+ 学员；开放课程格式；发布「18+ 成人学习盲区」数据白皮书。
 
 详见 [docs/00-最高水平规划.md](docs/00-最高水平规划.md)。
 

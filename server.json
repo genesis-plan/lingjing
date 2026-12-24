@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.genesis-plan/lingjing",
   "title": "LingJing · 智能学伴",
-  "description": "灵境 · 智能学伴 —— 给 50+ 学习者的 AI 学伴 MCP：学一点、讲一遍、被追问、拿盲区报告。BKT 掌握度 + FSRS 复习调度 + Thompson 采样选课，零依赖本地运行。",
+  "description": "灵境 · 智能学伴 —— 给 18 岁以上成年学习者的 AI 学伴 MCP：学一点、讲一遍、被追问、拿盲区报告。BKT 掌握度 + FSRS 复习调度 + Thompson 采样选课，零依赖本地运行。",
   "version": "2.0.0",
   "repository": {
     "url": "https://github.com/genesis-plan/lingjing",

@@ -65,7 +65,7 @@ function openExplain(prefill = "") {
   $("explain-prompts").innerHTML = [
     "今天这一课，最重要的是哪几件事？",
     "按顺序说：先做什么，然后做什么，最后做什么？",
-    "要是老同学问你，你会怎么提醒他？",
+    "要是室友或同事问你，你会怎么讲给他听？",
   ].map((p) => `<li>${p}</li>`).join("");
   $("explain-text").value = prefill;
   $("explain-error").textContent = "";

@@ -1,7 +1,7 @@
 {
   "$schema": "https://glama.ai/mcp/schema/manifest.json",
   "name": "LingJing · 智能学伴",
-  "description": "灵境 · 智能学伴 —— 给 50+ 学习者的 AI 学伴 MCP：BKT 掌握度 + FSRS 复习调度 + Thompson 采样选课 + 盲区报告。",
+  "description": "灵境 · 智能学伴 —— 给 18 岁以上成年学习者的 AI 学伴 MCP：BKT 掌握度 + FSRS 复习调度 + Thompson 采样选课 + 盲区报告。",
   "homepage": "https://github.com/genesis-plan/lingjing/",
   "repository": {
     "type": "git",
