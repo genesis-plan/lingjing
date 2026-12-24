@@ -19,7 +19,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cardToLesson } from "./market.mjs";
-import { getLlmConfig, llmChat, parseJsonLoose } from "./llm.mjs";
+import { getLlmConfig, llmChat } from "./llm.mjs";
+import { MERGE_SCHEMA, parseStructured } from "./schema.mjs";
 
 const ROOT_DIR = fileURLToPath(new URL("..", import.meta.url));
 
@@ -308,11 +309,12 @@ export async function llmMergeCard({ title, master, incoming, cfg }) {
       { role: "system", content: system },
       { role: "user", content: user },
     ],
-    { json: true, timeoutMs, maxTokens: 900, config: cfg },
+    { json: true, schema: MERGE_SCHEMA, schemaName: "lingjing_merge", timeoutMs, maxTokens: 900, config: cfg },
   );
   if (!text) return null;
-  const obj = parseJsonLoose(text);
-  if (!obj) return null;
+  const parsed = parseStructured(text, MERGE_SCHEMA);
+  if (!parsed.ok) return null;
+  const obj = parsed.value;
   const arr = (v) =>
     Array.isArray(v)
       ? v.filter((x) => typeof x === "string" && x.trim()).map((x) => x.trim().slice(0, 200)).slice(0, 10)

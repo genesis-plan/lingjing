@@ -130,6 +130,7 @@
         <p class="hint">根据你没讲到的要点，换个说法启发你，不直接给答案，也不改分数。</p>
         <button id="btn-coach" class="ghost" type="button">让教练点拨一下</button>
         <p id="coach-hint" class="coach-hint" hidden></p>
+        <p id="coach-memory-note" class="hint-line" hidden></p>
       </div>
 
       <div class="review-box">
@@ -359,7 +360,7 @@
           <li><b>默认本地优先：</b>本机模型零费用、数据不出这台电脑；只有你主动填写并同意使用外部接口时，内容才会发送给服务商（且必须 https）。</li>
           <li><b>规则兜底：</b>技能卡先用确定性规则检查手机号、身份证、银行卡、邮箱、广告引流与高风险断言，再叠加模型语义体检。</li>
           <li><b>18+ 自学工具：</b>不是培训机构、不是 AI 情感陪伴或心理咨询，不提供医疗诊断、用药、法律或投资建议。</li>
-          <li><b>你的数据你做主：</b>学习档案只存在本机 data/learners/，可随时一键清除；调用统计也可单独清除。</li>
+          <li><b>你的数据你做主：</b>学习档案只存在本机 data/learners/，学习记忆只存在本机 data/memory/，可随时分别清除或一键清除；调用统计也可单独清除。</li>
         </ul>
         <div class="row wrap">
           <button id="btn-privacy-clear" class="ghost" type="button">清除我的学习数据</button>
@@ -376,6 +377,16 @@
           <button id="btn-close-report" class="ghost" type="button">关上</button>
         </div>
         <div id="overall-body"></div>
+        <div class="memory-box">
+          <h3>本机学习记忆</h3>
+          <p class="hint" id="memory-summary">学习记忆只保存在这台电脑的 data/memory/，用于教练参考你过去的学习记录，不上传、不跨学习者共享。</p>
+          <div class="row wrap memory-search-row">
+            <input id="memory-query" class="text-input" type="text" maxlength="100" placeholder="搜一搜：比如 医保卡挂号、和面" autocomplete="off" />
+            <button id="btn-memory-search" class="ghost" type="button">搜记忆</button>
+            <button id="btn-memory-clear" class="ghost" type="button">清除学习记忆</button>
+          </div>
+          <div id="memory-list" class="memory-list"></div>
+        </div>
       </div>
     </div>
 

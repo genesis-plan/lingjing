@@ -43,6 +43,16 @@ import {
   clearLlmUsage,
   computeCost,
 } from "../core/llm.mjs";
+import { validateSchema, parseStructured, COACH_SCHEMA, MERGE_SCHEMA } from "../core/schema.mjs";
+import {
+  indexMemoryEvent,
+  searchMemory,
+  recentMemory,
+  memoryStats,
+  clearLearnerMemory,
+  syncMemoryFromState,
+  memoryBackendName,
+} from "../core/memory.mjs";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -595,5 +605,170 @@ test("用量估算：按用户填写的单价计算；未填单价不估算；�
     if (prevUsage === undefined) delete process.env.LINGJING_LLM_USAGE_FILE;
     else process.env.LINGJING_LLM_USAGE_FILE = prevUsage;
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+  }
+});
+
+test("结构化输出：JSON Schema 校验、围栏/<think> 解析、缺字段与额外字段被拒", () => {
+  const ok = validateSchema({ hint: "想一想水开了会怎样" }, COACH_SCHEMA);
+  assert.equal(ok.ok, true);
+  const missing = validateSchema({}, COACH_SCHEMA);
+  assert.equal(missing.ok, false);
+  assert.ok(missing.errors.some((e) => e.includes("hint")));
+  const extra = validateSchema({ hint: "ok", extra: 1 }, COACH_SCHEMA);
+  assert.equal(extra.ok, false);
+  const badType = validateSchema({ hint: 123 }, COACH_SCHEMA);
+  assert.equal(badType.ok, false);
+
+  const fenced = "```json\n<think>先想一下</think>" + JSON.stringify({ hint: "试试倒着推" }) + "\n```";
+  const parsed = parseStructured(fenced, COACH_SCHEMA);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.value.hint, "试试倒着推");
+
+  const merge = parseStructured(
+    JSON.stringify({
+      oneLine: "一句话",
+      steps: ["先做甲", "再做乙"],
+      pitfalls: ["别做丙"],
+      example: "",
+      conflicts: [],
+      note: "补了乙",
+    }),
+    MERGE_SCHEMA,
+  );
+  assert.equal(merge.ok, true);
+  const badMerge = parseStructured(JSON.stringify({ oneLine: "缺步骤" }), MERGE_SCHEMA);
+  assert.equal(badMerge.ok, false);
+});
+
+test("本机学习记忆：SQLite FTS5 + 本地向量混合检索、学习者隔离、同步与清除", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lingjing-memory-"));
+  const prev = process.env.LINGJING_MEMORY_DIR;
+  process.env.LINGJING_MEMORY_DIR = dir;
+  try {
+    await clearLearnerMemory("mem-a");
+    await clearLearnerMemory("mem-b");
+    await clearLearnerMemory("mem-c");
+    assert.ok(["sqlite-fts5", "json-fallback"].includes(await memoryBackendName()));
+
+    await indexMemoryEvent("mem-a", {
+      kind: "explain",
+      title: "用手机预约挂号",
+      text: "先在微信搜医院公众号，绑定医保卡，然后选科室和医生，最后按时段取号。",
+      score: 0.8,
+      at: "2026-12-24T01:00:00Z",
+    });
+    await indexMemoryEvent("mem-a", {
+      kind: "explain",
+      title: "用手机预约挂号",
+      text: "提前一天在公众号选好科室，带好医保卡。",
+      score: 0.9,
+      at: "2026-12-25T01:00:00Z",
+    });
+    await indexMemoryEvent("mem-a", {
+      kind: "teach",
+      title: "包饺子",
+      text: "先和面醒二十分钟，再擀皮包馅，最后下锅煮到浮起来。",
+      score: 0.6,
+      at: "2026-12-24T02:00:00Z",
+    });
+    await indexMemoryEvent("mem-b", {
+      kind: "explain",
+      title: "别人家的记录",
+      text: "医保卡挂号只属于另一个学习者，不应被 mem-a 搜到。",
+      at: "2026-12-24T03:00:00Z",
+    });
+
+    assert.equal((await memoryStats("mem-a")).count, 3);
+    assert.equal((await memoryStats("mem-b")).count, 1);
+
+    const resA = await searchMemory("mem-a", "医保卡怎么挂号", { limit: 3 });
+    assert.ok(resA.length >= 1);
+    assert.equal(resA[0].title, "用手机预约挂号");
+    assert.ok(resA[0].match.lexical || resA[0].match.vector);
+    assert.ok(resA.every((r) => r.title !== "别人家的记录"), "不能跨学习者检索");
+
+    const recent = await recentMemory("mem-a", 2);
+    assert.equal(recent.length, 2);
+    assert.equal(recent[0].title, "用手机预约挂号");
+
+    const synced = await syncMemoryFromState(
+      "mem-c",
+      {
+        history: [{ at: "2026-12-24T04:00:00Z", lessonId: "l1", score: 0.7, grade: 3, confidence: 2 }],
+        taught: [{ id: "t-1", at: "2026-12-24T05:00:00Z", title: "修自行车补胎", text: "先找漏气点再打磨贴片", completeness: 0.8, card: { steps: ["找漏气点", "贴片压紧"] } }],
+        imported: [],
+      },
+      new Map([["l1", "第一课：用手机挂号"]]),
+    );
+    assert.equal(synced.indexed, 2);
+    const resC = await searchMemory("mem-c", "自行车补胎", { limit: 3 });
+    assert.ok(resC.some((r) => r.title === "修自行车补胎"));
+
+    assert.equal(await clearLearnerMemory("mem-a"), true);
+    assert.equal((await memoryStats("mem-a")).count, 0);
+    assert.equal((await memoryStats("mem-b")).count, 1, "只清除当前学习者的记忆");
+  } finally {
+    if (prev === undefined) delete process.env.LINGJING_MEMORY_DIR;
+    else process.env.LINGJING_MEMORY_DIR = prev;
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+  }
+});
+
+test("结构化输出链路：json_schema 不被支持时自动降级 json_object；教练提示可带本机记忆", async () => {
+  const seen = [];
+  let rejectSchema = true;
+  let lastUser = "";
+  const srv = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      const j = JSON.parse(body || "{}");
+      const fmt = j.response_format?.type || "none";
+      seen.push(fmt);
+      lastUser = j.messages?.[1]?.content || "";
+      if (fmt === "json_schema" && rejectSchema) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "response_format json_schema not supported" }));
+        return;
+      }
+      const content = JSON.stringify({ hint: "想想你刚煮饺子时为什么要等它浮起来再点凉水——水温变化对皮和馅分别意味着什么？" });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ choices: [{ message: { content } }], usage: { prompt_tokens: 100, completion_tokens: 30 } }));
+    });
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const port = srv.address().port;
+  const envKeys = ["LINGJING_LLM_BASE_URL", "LINGJING_LLM_MODEL", "LINGJING_LLM_API_KEY", "LINGJING_LLM_USAGE_FILE"];
+  const prev = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+  const tmpUsage = path.join(os.tmpdir(), `lingjing-llm-schema-${Date.now()}.json`);
+  process.env.LINGJING_LLM_BASE_URL = `http://127.0.0.1:${port}/v1`;
+  process.env.LINGJING_LLM_MODEL = "mock-model";
+  process.env.LINGJING_LLM_API_KEY = "test-key";
+  process.env.LINGJING_LLM_USAGE_FILE = tmpUsage;
+  clearLlmUsage();
+  try {
+    const hint = await llmCoachHint({
+      lessonTitle: "包饺子",
+      keyPoints: ["和面"],
+      missing: ["煮到浮起来"],
+      userText: "先和面再包",
+      memory: [{ at: "2026-12-20T00:00:00Z", kind: "explain", title: "包饺子旧课", snippet: "上次复述时漏掉了煮饺子的步骤。" }],
+    });
+    assert.ok(hint?.hint.includes("浮起来"));
+    assert.deepEqual(seen, ["json_schema", "json_object"], "json_schema 返回 400 后应降级到 json_object");
+    assert.ok(lastUser.includes("包饺子旧课") && lastUser.includes("上次复述时漏掉了煮饺子的步骤"));
+
+    rejectSchema = false;
+    seen.length = 0;
+    const hint2 = await llmCoachHint({ lessonTitle: "包饺子", userText: "先和面再包" });
+    assert.ok(hint2?.hint.includes("浮起来"));
+    assert.deepEqual(seen, ["json_schema"], "服务商支持时应直接使用 json_schema 约束解码");
+  } finally {
+    for (const k of envKeys) {
+      if (prev[k] === undefined) delete process.env[k];
+      else process.env[k] = prev[k];
+    }
+    try { fs.unlinkSync(tmpUsage); } catch {}
+    await new Promise((r) => srv.close(r));
   }
 });

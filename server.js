@@ -41,6 +41,16 @@ import {
   getUsageSummary,
 } from "./core/llm.mjs";
 import { llmTeachProbes, llmCoachHint, llmQualityCheck } from "./core/agents.mjs";
+import {
+  indexMemoryEvent,
+  searchMemory,
+  recentMemory,
+  memoryStats,
+  clearLearnerMemory,
+  syncMemoryFromState,
+  memoryForPrompt,
+  memoryBackendName,
+} from "./core/memory.mjs";
 import { evaluateExplanation } from "./core/rubric.mjs";
 import {
   AI_LABEL,
@@ -54,7 +64,7 @@ const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const PUBLIC_DIR = path.join(ROOT, "public");
 const PORT = Number(process.env.PORT || 8080);
 const HOST = process.env.HOST || "127.0.0.1";
-const APP_VERSION = "2.7.0";
+const APP_VERSION = "2.8.0";
 const MAX_BODY_BYTES = 256 * 1024;
 
 // 安全响应头：禁止嗅探 / 禁止被第三方页面嵌入 / 只加载本站脚本 / 不泄露来源路径
@@ -153,6 +163,29 @@ function allLessons(state) {
   return [...loadContent(), ...libraryLessons()];
 }
 
+async function remember(learner, event) {
+  try {
+    await indexMemoryEvent(learner, event);
+  } catch {}
+}
+
+/** 取该学习者与本问题相关的本机记忆；首次使用时自动从学习档案同步 */
+async function relevantMemory(learner, query, limit = 3) {
+  try {
+    let stats = await memoryStats(learner);
+    if (!stats.count) {
+      const state = loadState(learner);
+      const titleMap = new Map(allLessons(state).map((l) => [l.id, l.title]));
+      await syncMemoryFromState(learner, state, titleMap);
+      stats = await memoryStats(learner);
+    }
+    if (!stats.count) return [];
+    return await searchMemory(learner, query, { limit });
+  } catch {
+    return [];
+  }
+}
+
 function findCardRecord(state, cardId) {
   return [...(state.taught || []), ...(state.imported || [])].find((r) => r.id === cardId);
 }
@@ -189,11 +222,16 @@ const server = http.createServer(async (req, res) => {
           dataLeavesDevice: status.dataLeavesDevice,
         },
         data: {
-          storage: "学习档案、技能库、模型配置与调用统计只保存在这台电脑的 data/ 目录",
+          storage: "学习档案、本机学习记忆、技能库、模型配置与调用统计只保存在这台电脑的 data/ 目录",
+          memory: {
+            enabled: true,
+            location: "data/memory/<学习者>.sqlite（本机 SQLite FTS5 + 本地字符 n-gram 向量 + RRF；环境不支持 SQLite 时退化为同名 .json）",
+            note: "学习记忆只用于本机教练点拨与检索，不跨学习者共享、不上传；可在「我的学习」中检索或一键清除学习记忆，清除学习数据时一并删除",
+          },
           outbound: status.dataLeavesDevice
-            ? "当前已启用外部模型接口（自带 API Key）：你输入的文字、复述与技能卡会直接发送给该服务商；费用由服务商按量向你收取，本软件不经手费用、不代收、不转售 API。发送前会自动脱敏手机号、身份证号、银行卡号、邮箱"
-            : "当前只使用本机模型或纯本地规则，输入内容不离开这台电脑",
-          deletePath: "设置页「清除我的学习数据」可删除本机学习档案；「清除调用统计」可删除本机调用记录；技能库中已收录的公共技能卡需另行在 data/library/skills.json 处理",
+            ? "当前已启用外部模型接口（自带 API Key）：你输入的文字、复述、技能卡，以及最多 3 条与本次问题相关的本机学习记忆摘要，会直接发送给该服务商；费用由服务商按量向你收取，本软件不经手费用、不代收、不转售 API。发送前会自动脱敏手机号、身份证号、银行卡号、邮箱"
+            : "当前只使用本机模型或纯本地规则，输入内容与本机学习记忆都不离开这台电脑",
+          deletePath: "设置页「清除我的学习数据」会删除本机学习档案与对应的本机学习记忆；「清除我本机的学习记忆」只删除记忆库；「清除调用统计」只删除本机调用记录；技能库中已收录的公共技能卡需另行在 data/library/skills.json 处理",
         },
         principles: [
           "默认本地离线，零费用；大模型失败自动退回确定性规则",
@@ -202,17 +240,65 @@ const server = http.createServer(async (req, res) => {
           "技能库质检先跑确定性规则（隐私 / 广告 / 高风险断言），再叠加模型语义检查",
           "外部接口必须 https、自带自己的 API Key 并显式勾选同意；本软件不经手费用、不代收、不转售 API；本机地址允许 http",
           "每次调用只在本机记录 token 数与估算费用，不保存对话内容，以厂商账单为准",
+          "大模型输出走 JSON Schema 约束解码 + 本机二次校验，失败即退回确定性规则",
           "模型输出如包含违法有害内容或联系方式会被过滤，退回规则文案",
         ],
       });
     }
 
-    // 个人信息删除：清除当前学习者的本机学习档案
+    // 个人信息删除：清除当前学习者的本机学习档案与学习记忆
     if (req.method === "POST" && url.pathname === "/api/privacy/clear") {
       const body = await readBody(req);
       const learner = learnerFrom(url, body);
       const cleared = deleteState(learner);
-      return sendJson(res, 200, { ok: true, cleared, learner });
+      let memoryCleared = false;
+      try {
+        memoryCleared = await clearLearnerMemory(learner);
+      } catch {}
+      return sendJson(res, 200, { ok: true, cleared: cleared || memoryCleared, memoryCleared, learner });
+    }
+
+    // ===== 本机学习记忆（SQLite FTS5 + 本地向量 + RRF） =====
+    if (req.method === "GET" && url.pathname === "/api/memory") {
+      const learner = learnerFrom(url);
+      const q = (url.searchParams.get("q") || "").trim().slice(0, 200);
+      const limit = Math.max(1, Math.min(20, Number(url.searchParams.get("limit") || (q ? 5 : 20)) || 20));
+      let stats = await memoryStats(learner);
+      if (!stats.count) {
+        try {
+          const state = loadState(learner);
+          const titleMap = new Map(allLessons(state).map((l) => [l.id, l.title]));
+          await syncMemoryFromState(learner, state, titleMap);
+          stats = await memoryStats(learner);
+        } catch {}
+      }
+      const items = q ? await searchMemory(learner, q, { limit }) : await recentMemory(learner, limit);
+      return sendJson(res, 200, {
+        learner,
+        backend: await memoryBackendName(),
+        query: q,
+        stats,
+        items: items.map((m) => ({
+          at: m.at,
+          kind: m.kind,
+          lessonId: m.lessonId,
+          title: m.title,
+          snippet: m.snippet,
+          score: m.score,
+          match: m.match || null,
+        })),
+        note: "学习记忆只保存在这台电脑的 data/memory/，不跨学习者共享、不上传；教练会参考与本次问题最相关的少量记录。",
+      });
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/memory/clear") {
+      const body = await readBody(req);
+      const learner = learnerFrom(url, body);
+      let cleared = false;
+      try {
+        cleared = await clearLearnerMemory(learner);
+      } catch {}
+      return sendJson(res, 200, { ok: true, cleared, learner, stats: { count: 0 } });
     }
 
     if (req.method === "GET" && url.pathname === "/api/next") {
@@ -246,6 +332,15 @@ const server = http.createServer(async (req, res) => {
       const state = loadState(learner);
       const result = submitExplanation(state, lesson, body.text, body.confidence, now);
       saveState(state);
+      await remember(learner, {
+        kind: "explain",
+        lessonId: lesson.id,
+        title: lesson.title,
+        text: body.text,
+        score: result.score,
+        at: result.at,
+        meta: { covered: result.covered.map((k) => k.id), missing: result.missing.map((k) => k.id) },
+      });
       return sendJson(res, 200, {
         ...result,
         overall: overallReport(state, allLessons(state), now),
@@ -278,6 +373,14 @@ const server = http.createServer(async (req, res) => {
       state.history.push({ at: result.at, lessonId: "teach:" + result.title, score: result.completeness, grade: 0, confidence: 3, kind: "teach" });
       if (state.history.length > 1000) state.history = state.history.slice(-1000);
       saveState(state);
+      await remember(learner, {
+        kind: "teach",
+        lessonId: "teach:" + result.title,
+        title: result.title,
+        text,
+        score: result.completeness,
+        at: result.at,
+      });
       // 并入技能库：同一个技能不管谁教，都会和主卡逐条对比、合并升级
       const author = typeof body.author === "string" && body.author.trim() ? body.author.trim().slice(0, 20) : learner === "default" ? "我" : learner;
       let libResult = null;
@@ -355,6 +458,17 @@ const server = http.createServer(async (req, res) => {
       state.imported.push(record);
       if (state.imported.length > 200) state.imported = state.imported.slice(-200);
       saveState(state);
+      await remember(learner, {
+        uid: `import:${record.id}`,
+        kind: "import",
+        lessonId: "card:" + record.title,
+        title: record.title,
+        text: [decoded.card?.oneLine, ...(decoded.card?.steps || []), ...(decoded.card?.pitfalls || []), decoded.card?.example]
+          .filter(Boolean)
+          .join("；"),
+        score: decoded.completeness,
+        at: record.at,
+      });
       return sendJson(res, 200, {
         ok: true,
         id: record.id,
@@ -391,6 +505,15 @@ const server = http.createServer(async (req, res) => {
       const lesson = cardToLesson(record);
       const result = submitExplanation(state, lesson, body.text, body.confidence, now);
       saveState(state);
+      await remember(learner, {
+        kind: "card-explain",
+        lessonId: "card:" + record.title,
+        title: record.title,
+        text: body.text,
+        score: result.score,
+        at: result.at,
+        meta: { covered: result.covered.map((k) => k.id), missing: result.missing.map((k) => k.id) },
+      });
       return sendJson(res, 200, {
         ...result,
         cardId: record.id,
@@ -518,19 +641,25 @@ const server = http.createServer(async (req, res) => {
       }
       if (!lesson) return sendJson(res, 404, { error: "没有这一课或这张技能卡" });
       const report = evaluateExplanation(lesson, text, 2);
+      const query = `${lesson.title} ${text} ${report.missing.map((m) => m.text).join(" ")}`;
+      const found = await relevantMemory(learner, query, 5);
+      // 本次复述刚刚写入记忆，给教练的"过去记录"里去掉它，只留真正过去的学习痕迹
+      const memories = found.filter((m) => String(m.text || "").trim() !== text).slice(0, 3);
       const result = await llmCoachHint({
         lessonTitle: lesson.title,
         keyPoints: (lesson.keyPoints || []).map((k) => k.text),
         missing: report.missing.map((m) => m.text),
         userText: text,
+        memory: memoryForPrompt(memories),
       });
-      if (!result) return sendJson(res, 200, { hint: null, usedLLM: false });
+      if (!result) return sendJson(res, 200, { hint: null, usedLLM: false, memoryCount: 0 });
       return sendJson(res, 200, {
         hint: result.hint,
         usedLLM: true,
         model: result.model,
         modelLabel: result.modelLabel,
         missingCount: report.missing.length,
+        memoryCount: memories.length,
         aiGenerated: true,
         aiLabel: AI_LABEL,
       });

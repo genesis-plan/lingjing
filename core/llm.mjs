@@ -20,6 +20,9 @@ import {
   validateLlmBaseUrl,
   maskMessages,
 } from "./compliance.mjs";
+import { parseJsonLoose, stripThinking } from "./schema.mjs";
+
+export { parseJsonLoose, stripThinking };
 
 const ROOT_DIR = fileURLToPath(new URL("..", import.meta.url));
 const LOCAL_TAGS_URL = "http://127.0.0.1:11434/api/tags";
@@ -590,13 +593,28 @@ export async function publicLlmStatus() {
 
 /* ===== 调用（OpenAI 兼容 /chat/completions） ===== */
 
-export function stripThinking(text) {
-  return String(text || "")
-    .replace(/<think>[\s\S]*?<\/think>/gi, "")
-    .trim();
+function schemaResponseFormat(schema, schemaName) {
+  if (!schema) return null;
+  return {
+    type: "json_schema",
+    json_schema: {
+      name: String(schemaName || "lingjing_result").replace(/[^\w-]/g, "_").slice(0, 48),
+      strict: true,
+      schema,
+    },
+  };
 }
 
-export async function llmChat(messages, { json = false, timeoutMs = 45000, temperature = 0, maxTokens = 700, config = null } = {}) {
+/**
+ * 调用模型。
+ * - json: 需要 JSON 输出；若提供 schema，优先 response_format=json_schema（约束解码），
+ *   服务商返回 400/422 时依次降级为 json_object、普通文本，最大化兼容性。
+ * - 返回纯文本（已去掉 <think>）；解析与 schema 校验由调用方用 parseStructured 完成。
+ */
+export async function llmChat(
+  messages,
+  { json = false, schema = null, schemaName = "", timeoutMs = 45000, temperature = 0, maxTokens = 700, config = null } = {},
+) {
   const cfg = config || (await getLlmConfig());
   if (!cfg.enabled || !cfg.baseUrl || !cfg.model) return null;
   const urlCheck = validateLlmBaseUrl(cfg.baseUrl);
@@ -607,8 +625,8 @@ export async function llmChat(messages, { json = false, timeoutMs = 45000, tempe
   const url = `${cfg.baseUrl.replace(/\/+$/, "")}/chat/completions`;
   const baseBody = { model: cfg.model, temperature, messages: safeMessages, max_tokens: maxTokens, stream: false };
 
-  const call = async (withJsonMode) => {
-    const body = withJsonMode ? { ...baseBody, response_format: { type: "json_object" } } : baseBody;
+  const call = async (responseFormat) => {
+    const body = responseFormat ? { ...baseBody, response_format: responseFormat } : baseBody;
     const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...(cfg.apiKey ? { Authorization: `Bearer ${cfg.apiKey}` } : {}) },
@@ -626,15 +644,26 @@ export async function llmChat(messages, { json = false, timeoutMs = 45000, tempe
   try {
     let data;
     if (json) {
-      try {
-        data = await call(true);
-      } catch (err) {
-        // 有些兼容网关不支持 response_format，去掉再试一次
-        if (err.status === 400 || err.status === 422) data = await call(false);
-        else throw err;
+      const strictFormat = schemaResponseFormat(schema, schemaName);
+      const formats = [];
+      if (strictFormat) formats.push(strictFormat);
+      formats.push({ type: "json_object" }, null);
+      let lastError = null;
+      for (let i = 0; i < formats.length; i += 1) {
+        const fmt = formats[i];
+        try {
+          data = await call(fmt);
+          lastError = null;
+          break;
+        } catch (err) {
+          lastError = err;
+          const retryable = err?.status === 400 || err?.status === 422;
+          if (!retryable || i === formats.length - 1) throw err;
+        }
       }
+      if (lastError) throw lastError;
     } else {
-      data = await call(false);
+      data = await call(null);
     }
     const text = data?.choices?.[0]?.message?.content ?? data?.message?.content ?? "";
     const clean = stripThinking(text);
@@ -646,22 +675,6 @@ export async function llmChat(messages, { json = false, timeoutMs = 45000, tempe
   } catch {
     return null;
   }
-}
-
-/** 从模型回复里尽力抠出 JSON 对象（容忍 ```json 围栏与前后闲聊） */
-export function parseJsonLoose(text) {
-  const s = stripThinking(text).replace(/```(?:json)?/gi, "").trim();
-  try {
-    return JSON.parse(s);
-  } catch {}
-  const a = s.indexOf("{");
-  const b = s.lastIndexOf("}");
-  if (a >= 0 && b > a) {
-    try {
-      return JSON.parse(s.slice(a, b + 1));
-    } catch {}
-  }
-  return null;
 }
 
 /** 连接测试：返回耗时与模型回话，用来在设置页给出明确反馈 */

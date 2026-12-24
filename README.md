@@ -9,7 +9,7 @@
 
 [![Node](https://img.shields.io/badge/node-%E2%89%A520-brightgreen)](package.json)
 [![Deps](https://img.shields.io/badge/dependencies-0-brightgreen)](package.json)
-[![Tests](https://img.shields.io/badge/tests-14%20passing-green)](tests/core.test.mjs)
+[![Tests](https://img.shields.io/badge/tests-17%20passing-green)](tests/core.test.mjs)
 [![Policy](https://img.shields.io/badge/%E5%8D%81%E4%BA%94%E4%BA%94-%E6%99%BA%E8%83%BD%E5%AD%A6%E4%BC%B4%20%2F%20%E7%BB%88%E8%BA%AB%E5%AD%A6%E4%B9%A0-blue)](docs/00-最高水平规划.md)
 
 > 2026-12-24 起，本仓库从旧版「AI 课室」（人给 AI 上课）**整体重构**为「智能学伴」：面向 **18 岁以上成年人**的 AI 学习闭环。
@@ -29,10 +29,10 @@ node server.js          # → http://127.0.0.1:8080
 - **传授你的技能**：给技能起个名 → 用自己的话讲给学伴听（可语音）→ 学伴按五个维度打分、追问缺口、从原话摘出技能卡 → 存在「我的学习」里。
 - **技能库**：每次「传授你的技能」都会自动并入全局技能库（`data/library/skills.json`）。同一个技能（标题归一化后相同）不管谁教，都与主卡逐条对比合并、版本号 +1、写入完善记录；在首页点技能库，可以看每个技能的版本、几位传授者一起完善、每次补了什么，还能一键「学这个技能」或「我也来教 / 补充」。
 
-不用 `npm install`，不用 API key，不用联网，不上传任何数据（学习档案在 `data/learners/`，技能库在 `data/library/`）。
+不用 `npm install`，不用 API key，不用联网，不上传任何数据（学习档案在 `data/learners/`，本机学习记忆在 `data/memory/`，技能库在 `data/library/`）。
 
 ```bash
-npm test                # 核心引擎 + 内容完整性 + 传授评估 + 技能库合并 + 合规 + BYOK 测试（14 个测试）
+npm test                # 核心引擎 + 内容完整性 + 传授评估 + 技能库合并 + 合规 + BYOK + 结构化输出 + 学习记忆（17 个测试）
 npm run demo            # 命令行走一遍完整学习闭环
 npm run mcp             # MCP stdio server（给 Claude/Cursor/WorkBuddy 等调用）
 ```
@@ -132,7 +132,31 @@ LINGJING_LIBRARY_FILE=D:\path\to\skills.json
 
 ---
 
-## 合规与风险控制（v2.6.0 起，v2.7.0 补 BYOK）
+## 本机学习记忆 + 结构化输出（v2.8.0 新增）
+
+这两项是"外面先进技术"里最能直接落到本产品、又保持零费用/本地优先的部分：
+
+### 1. 本机学习记忆（SQLite FTS5 + 本地向量 + RRF）
+
+- **它解决什么**：之前每次教练点拨只看当前这一次复述；现在学伴会"记得"你过去讲过什么、教过什么。
+- **怎么检索**：每次复述/传授/导入都会写入本机 `data/memory/<学习者>.sqlite`；查询时同时跑两路：
+  1. **SQLite FTS5**：中文 bigram 分词 + BM25 关键词召回；
+  2. **本地字符 n-gram 哈希向量**：中文 bigram/trigram 特征哈希到 160 维向量，余弦相似度召回（不调用任何外部 embedding API，零费用、离线、可复现）；
+  3. **RRF 融合**：`1/(60+关键词排名) + 1/(60+向量排名)` 取前几条。
+- **用在哪**：`POST /api/coach` 时先按当前课程 + 复述 + 缺漏要点检索该学习者过去最多 3 条记录，作为背景交给教练；接口返回 `memoryCount`，界面在点拨下显示"参考了你之前的 N 条本机学习记录"。模型仍然只做启发，不改分。
+- **界面入口**：首页右上「我的学习」→ 底部「本机学习记忆」，可看统计、搜索（如"医保卡挂号"）、一键清除学习记忆。
+- **隐私**：每个学习者一个独立库文件，不跨学习者检索、不上传；「清除我的学习数据」会同时删除档案与记忆；`GET /api/memory?learner=&q=&limit=`、`POST /api/memory/clear`。
+- **兼容**：Node 22.5+ 直接使用内置 `node:sqlite`（无需 npm 依赖）；更早 Node 或不支持 SQLite 的环境自动降级为 `data/memory/<学习者>.json`，检索逻辑不变。
+
+### 2. JSON Schema 约束输出 + 本机二次校验
+
+- 四个需要 JSON 的大模型任务（技能库编辑合并、传授追问、学伴教练、技能库质检）都定义了严格 JSON Schema（`core/schema.mjs`）。
+- 调用时优先发送 `response_format: { type: "json_schema", json_schema: { strict: true, schema } }`，让本地 llama.cpp 或支持该能力的服务商在**解码阶段**约束输出；若服务商返回 400/422，自动依次降级为 `json_object`、普通文本。
+- 收到结果后仍在本机用 `validateSchema` 检查必填字段、类型、额外字段；校验不过直接返回 null，由确定性规则兜底。这样"模型自由发挥"不会污染技能库和评分。
+
+---
+
+## 合规与风险控制（v2.6.0 起，v2.7.0 补 BYOK，v2.8.0 补学习记忆与结构化输出）
 
 接了大模型之后，合规不只在文档里，而是做成代码和界面里的护栏（详见 [docs/04-合规与风险控制.md](docs/04-合规与风险控制.md) 与页面 [public/compliance.html](public/compliance.html)）：
 
@@ -144,7 +168,9 @@ LINGJING_LIBRARY_FILE=D:\path\to\skills.json
 | 平台代收 / 转售 API | 产品不代收、不转售、不做 API 中转；费用由用户直付厂商；调用统计只存本机且不含对话内容 |
 | 隐私 / 广告 / 高风险技能卡 | 技能库体检**先跑确定性规则**（手机号/身份证/银行卡/邮箱、微信/QQ/二维码/链接、医疗断言、荐股保本、绝对化承诺），再叠加模型语义检查；提示里的号码已脱敏，规则命中同类不重复报 |
 | 提示注入 / 模型输出越界 | 四个智能体 system prompt 加安全边界；模型输出若含违法有害内容或联系方式会被丢弃，退回规则文案 |
-| 个人数据无法删除 | 设置页「清除我的学习数据」二次确认后删除本机 `data/learners/<id>.json`（技能库公共卡片需另行处理） |
+| 个人数据无法删除 | 「模型设置 → 清除我的学习数据」二次确认后删除本机 `data/learners/<id>.json` 与 `data/memory/<id>.sqlite`；「我的学习 → 清除学习记忆」可单独清记忆（技能库公共卡片需另行处理） |
+| 模型格式自由发挥 | 需要 JSON 的任务用 JSON Schema 约束输出（不支持则降级 json_object），本机 `core/schema.mjs` 再次校验；失败退回确定性规则 |
+| 本机记忆泄露 / 越权 | 每个学习者一个独立 SQLite 文件；`/api/memory` 只按请求里的 learner 读写；外部接口只附带最多 3 条相关记忆摘要并同样脱敏 |
 | 本机服务暴露 / 请求滥用 | 默认只监听 `127.0.0.1`；安全响应头（CSP、X-Frame-Options、nosniff、no-referrer）、API 不缓存、请求体上限 256KB、输入长度限制 |
 | 文档与实现脱节 | `GET /api/compliance` 返回当前版本、AI 标识、模型是否本地、数据是否离开本机等，界面合规说明页与代码一致 |
 
@@ -182,17 +208,19 @@ LINGJING_LIBRARY_FILE=D:\path\to\skills.json
 │   ├── teach.mjs             # 传授技能评估（五维 + 追问 + 技能卡）
 │   ├── market.mjs            # 技能卡→微课、关键词切分（LJ1- 口令编解码保留兼容）
 │   ├── library.mjs           # 技能库：同技能归并、相似去重、合并升级、版本历史、大模型对比 + 守卫
-│   ├── llm.mjs               # 可选大模型接入：环境变量 / 配置文件 / 本地 Ollama；自带 API Key 厂商预设、外部接口 https + 同意 + 脱敏、本机 token/费用统计
-│   ├── agents.mjs            # 三个大模型智能体：追问教练、学伴教练、技能库质检员（失败返回 null 交给规则兜底）
+│   ├── llm.mjs               # 可选大模型接入：环境变量 / 配置文件 / 本地 Ollama；自带 API Key 厂商预设、外部接口 https + 同意 + 脱敏、本机 token/费用统计、JSON Schema 约束输出与降级
+│   ├── schema.mjs            # 严格 JSON Schema 定义 + 本地校验器 + 围栏/<think> JSON 解析（零依赖）
+│   ├── memory.mjs            # 本机学习记忆：SQLite FTS5 + 本地字符 n-gram 向量 + RRF；不可用时退化 JSON
+│   ├── agents.mjs            # 三个大模型智能体：追问教练、学伴教练（可带本机记忆）、技能库质检员（schema 校验，失败交给规则兜底）
 │   ├── compliance.mjs        # 合规护栏：接口校验、PII 脱敏、输出过滤、技能卡确定性规则质检、AI 标识文案
 │   ├── engine.mjs            # 选课 / 提交讲解 / 总报告
 │   └── store.mjs             # 本地 JSON 学习档案（含删除档案）
-├── data/                     # 运行数据：学习档案 learners/、技能库 library/skills.json（已 gitignore）
+├── data/                     # 运行数据：学习档案 learners/、本机学习记忆 memory/、技能库 library/skills.json、配置 config/（已 gitignore）
 ├── content/lessons/*.json    # 7 天成年人生存课（可继续加课）
 ├── public/                   # 大字低门槛网页（index/app/style + compliance.html 合规说明页）
 ├── mcp/                      # MCP stdio server
 ├── scripts/demo.mjs          # 命令行演示
-├── tests/core.test.mjs       # node:test 单元测试（14 项，含合规护栏与 BYOK）
+├── tests/core.test.mjs       # node:test 单元测试（17 项，含合规护栏、BYOK、结构化输出与本机学习记忆）
 ├── THIRD_PARTY_NOTICES.md    # 第三方模型与运行时许可（Qwen2.5 / llama.cpp）
 └── docs/
     ├── 00-最高水平规划.md     # 产品、市场、政策、架构、路线图
@@ -226,7 +254,7 @@ node mcp/lingjing-classroom-mcp.js
 
 ## 路线图
 
-- **Phase 0（本仓库 v2.7.0）**：引擎 + 7 课 + 大字网页双入口（学习技能 / 传授你的技能）+ 技能库（同一技能众人共建、对比合并 v1→v2→v3）+ **大模型智能体四角色**（技能库编辑、追问教练、学伴教练、质检员；本地 3B 模型零费用离线实测通过，规则兜底）+ **合规护栏**（AI 标识、外部接口 https/显式同意、外发 PII 脱敏、规则质检兜底、提示注入边界、安全响应头、一键清除学习数据）+ **自带 API Key（BYOK）国内厂商预设与本机 token/费用统计** + 顶部返回键 + MCP + 14 项测试 + 规划。
+- **Phase 0（本仓库 v2.8.0）**：引擎 + 7 课 + 大字网页双入口（学习技能 / 传授你的技能）+ 技能库（同一技能众人共建、对比合并 v1→v2→v3）+ **大模型智能体四角色**（技能库编辑、追问教练、学伴教练、质检员；本地 3B 模型零费用离线实测通过，规则兜底）+ **合规护栏**（AI 标识、外部接口 https/显式同意、外发 PII 脱敏、规则质检兜底、提示注入边界、安全响应头、一键清除学习数据）+ **自带 API Key（BYOK）国内厂商预设与本机 token/费用统计** + **JSON Schema 约束输出与本机校验** + **本机学习记忆（SQLite FTS5 + 本地向量 + RRF，教练可引用过去记录）** + 顶部返回键 + MCP + 17 项测试 + 规划。
 - **Phase 1（1–4 周）**：30 人 7 天体验营；Brier 自校准；学习报告图片导出；21 课（加简历/面试、Excel、写邮件、租房合同、公积金）。
 - **Phase 2（2–3 月）**：100 课；微信小程序/分享；高校、职校、企业班级版 + 教师端；接入灵数。
 - **Phase 3（6–12 月）**：10 个合作点、1000+ 学员；开放课程格式；发布「18+ 成人学习盲区」数据白皮书。

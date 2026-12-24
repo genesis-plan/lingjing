@@ -80,6 +80,8 @@ function renderReport(data) {
   state.reportContext = l.isCard ? { cardId: l.id } : { lessonId: l.id };
   $("coach-hint").hidden = true;
   $("coach-hint").textContent = "";
+  $("coach-memory-note").hidden = true;
+  $("coach-memory-note").textContent = "";
   $("btn-coach").disabled = false;
   $("btn-coach").textContent = "让教练点拨一下";
   $("report-title").textContent = `「${data.lessonTitle}」`;
@@ -156,6 +158,13 @@ async function askCoach() {
     if (data.usedLLM && data.hint) {
       out.innerHTML = `${esc(data.hint)}<span class="ai-tag">${esc(data.aiLabel || "AI 辅助生成 · 仅供参考")}</span>`;
       out.hidden = false;
+      const note = $("coach-memory-note");
+      if (data.memoryCount > 0) {
+        note.textContent = `参考了你之前的 ${data.memoryCount} 条本机学习记录（只在本机检索，不上传）。`;
+        note.hidden = false;
+      } else {
+        note.hidden = true;
+      }
     } else {
       out.textContent = "还没有接入大模型。到首页下面点「模型设置」接入本地模型或你自己的接口后，教练就能针对你的盲区点拨了。";
       out.hidden = false;
@@ -551,8 +560,72 @@ async function openOverall() {
       body.innerHTML = html;
     }
     $("modal-report").classList.remove("hidden");
+    $("memory-query").value = "";
+    await loadMemory("");
   } catch (err) {
     alert(err.message);
+  }
+}
+
+/* ============ 本机学习记忆 ============ */
+
+const MEMORY_KIND_LABEL = {
+  explain: "复述",
+  teach: "传授",
+  import: "导入技能卡",
+  "card-explain": "学技能卡",
+};
+
+async function loadMemory(query = "") {
+  const list = $("memory-list");
+  const sum = $("memory-summary");
+  if (!list || !sum) return;
+  const q = String(query || "").trim();
+  list.innerHTML = "<p class=\"hint-line\">正在读取本机学习记忆……</p>";
+  try {
+    const data = await api(`/api/memory?learner=${encodeURIComponent(learner)}&q=${encodeURIComponent(q)}&limit=8`);
+    const stats = data.stats || {};
+    const backend = data.backend === "sqlite-fts5" ? "SQLite FTS5 + 本地向量 + RRF" : "本地 JSON 降级模式";
+    sum.textContent = `共 ${stats.count || 0} 条学习记忆 · 检索方式：${backend} · 只在本机、不上传`;
+    const items = data.items || [];
+    list.innerHTML = "";
+    if (!items.length) {
+      const p = document.createElement("p");
+      p.className = "hint-line";
+      p.textContent = q ? `没有搜到与「${q}」相关的学习记忆。` : "还没有学习记忆。学完一课讲一遍，或传授一门技能，这里就会留下记录。";
+      list.appendChild(p);
+      return;
+    }
+    for (const m of items) {
+      const div = document.createElement("div");
+      div.className = "memory-item";
+      const when = m.at ? new Date(m.at).toLocaleString("zh-CN", { hour12: false }) : "";
+      const kind = MEMORY_KIND_LABEL[m.kind] || "学习";
+      const badge = m.match ? ` <span class="memory-match">${m.match.lexical && m.match.vector ? "关键词+相似度" : m.match.lexical ? "关键词" : "相似度"}</span>` : "";
+      div.innerHTML = `<div class="memory-head"><b>${esc(m.title || "学习记录")}</b><span class="memory-kind">${esc(kind)}${badge}</span><span class="memory-time">${esc(when)}</span></div><p>${esc(m.snippet || "")}</p>`;
+      list.appendChild(div);
+    }
+  } catch (err) {
+    sum.textContent = "读取学习记忆失败。";
+    list.innerHTML = `<p class="hint-line">${esc(err.message)}</p>`;
+  }
+}
+
+async function clearMemoryFromUI() {
+  const ok = window.confirm("确定清除本机的学习记忆吗？\n\n会删除 data/memory/ 里你（当前学习者）的检索索引与历史摘要，不会删除学习档案、技能库和调用统计。");
+  if (!ok) return;
+  const btn = $("btn-memory-clear");
+  btn.disabled = true;
+  btn.textContent = "正在清除……";
+  try {
+    await api("/api/memory/clear", { method: "POST", body: JSON.stringify({ learner }) });
+    $("memory-query").value = "";
+    await loadMemory("");
+  } catch (err) {
+    $("memory-list").innerHTML = `<p class="hint-line">${esc(err.message)}</p>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "清除学习记忆";
   }
 }
 
@@ -763,14 +836,16 @@ async function saveLlm() {
 }
 
 async function clearPrivacy() {
-  const ok = window.confirm("确定清除「我」在本机的学习档案吗？\n\n会删除你的学习记录、已教技能卡和复习进度；技能库中已经收录的公共技能卡不会自动删除。此操作不可恢复。");
+  const ok = window.confirm("确定清除「我」在本机的学习数据吗？\n\n会删除你的学习档案、本机学习记忆检索索引、已教技能卡和复习进度；技能库中已经收录的公共技能卡不会自动删除。此操作不可恢复。");
   if (!ok) return;
   const btn = $("btn-privacy-clear");
   btn.disabled = true;
   btn.textContent = "正在清除……";
   try {
     const r = await api("/api/privacy/clear", { method: "POST", body: JSON.stringify({ learner }) });
-    $("privacy-msg").textContent = r.cleared ? "已清除本机学习档案。" : "本机没有找到你的学习档案（可能已经清空）。";
+    $("privacy-msg").textContent = r.cleared
+      ? `已清除本机学习档案${r.memoryCleared ? "与学习记忆" : ""}。`
+      : "本机没有找到你的学习档案（可能已经清空）。";
     state.reportContext = null;
     state.lastText = "";
   } catch (err) {
@@ -916,6 +991,11 @@ function init() {
   $("modal-report").addEventListener("click", (e) => {
     if (e.target === $("modal-report")) $("modal-report").classList.add("hidden");
   });
+  $("btn-memory-search").addEventListener("click", () => loadMemory($("memory-query").value));
+  $("memory-query").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") loadMemory($("memory-query").value);
+  });
+  $("btn-memory-clear").addEventListener("click", clearMemoryFromUI);
 
   // 进来先停在首页，让用户选「学习技能」还是「传授你的技能」
   show("home");

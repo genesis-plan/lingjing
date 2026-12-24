@@ -8,8 +8,9 @@
  * 三者都不负责打分：分数、掌握度、复习排期仍由确定性引擎给出。
  */
 
-import { getLlmConfig, llmChat, parseJsonLoose, modelDisplayName } from "./llm.mjs";
+import { getLlmConfig, llmChat, modelDisplayName } from "./llm.mjs";
 import { AI_LABEL, maskPII, screenGeneratedText } from "./compliance.mjs";
+import { COACH_SCHEMA, PROBES_SCHEMA, QC_SCHEMA, parseStructured } from "./schema.mjs";
 
 const TIMEOUT = () => Number(process.env.LINGJING_LLM_TIMEOUT_MS || 60000);
 
@@ -53,11 +54,12 @@ export async function llmTeachProbes({ title, text, card, missing = [] }) {
       { role: "system", content: system },
       { role: "user", content: user },
     ],
-    { json: true, timeoutMs: TIMEOUT(), maxTokens: 400, config: cfg },
+    { json: true, schema: PROBES_SCHEMA, schemaName: "lingjing_probes", timeoutMs: TIMEOUT(), maxTokens: 400, config: cfg },
   );
   if (!out) return null;
-  const obj = parseJsonLoose(out);
-  const probes = strList(obj?.probes, 3, 80)
+  const parsed = parseStructured(out, PROBES_SCHEMA);
+  if (!parsed.ok) return null;
+  const probes = strList(parsed.value.probes, 3, 80)
     .map((p) => maskPII(p).trim())
     .filter((p) => p.length >= 2 && screenGeneratedText(p).ok)
     .slice(0, 3);
@@ -73,10 +75,11 @@ export async function llmTeachProbes({ title, text, card, missing = [] }) {
 
 /* ===== 2. 学伴教练：复述后的启发式点拨 ===== */
 
-export async function llmCoachHint({ lessonTitle, keyPoints = [], missing = [], userText = "" }) {
+export async function llmCoachHint({ lessonTitle, keyPoints = [], missing = [], userText = "", memory = [] }) {
   const cfg = await getLlmConfig();
   if (!cfg.enabled) return null;
   const miss = missing.map((m) => (typeof m === "string" ? m : m.text || m.label)).filter(Boolean);
+  const past = Array.isArray(memory) ? memory.slice(0, 3) : [];
   const system =
     "你是学伴教练。学员刚用自己的话复述了《" +
     lessonTitle +
@@ -84,6 +87,9 @@ export async function llmCoachHint({ lessonTitle, keyPoints = [], missing = [], 
     (miss.length
       ? `他还没讲到的要点是：${miss.join("；")}。\n请写 2 到 3 句启发式提示（总共不超过 100 字），帮他想起这些要点。可以用一个生活里的比方、描述一个常见场景，或者反问一句。\n`
       : "他已经讲到了全部要点。请用 2 句以内（不超过 80 字）提一个更进一步的应用或变式问题，帮他把这个技能用活。\n") +
+    (past.length
+      ? "下面附了他过去的学习记录，只可用来了解他的基础与常见薄弱点；与本次无关就忽略，不要编造记录里没有的内容，也不要提‘记忆’或‘记录’。\n"
+      : "") +
     "硬性要求：只围绕这一课的要点，不要提到其他课程、药品、理财等无关话题；不要直接说出要点的原话或列完整清单；不要评价他说得好不好；不要重复或照抄学员的原话；不要出现‘要点’‘关键词’这种词。\n" +
     '只输出 JSON：{"hint":"..."}\n' +
     INJECTION_GUARD;
@@ -92,17 +98,28 @@ export async function llmCoachHint({ lessonTitle, keyPoints = [], missing = [], 
     全部要点: keyPoints.slice(0, 12),
     没讲到的要点: miss,
     学员的复述: String(userText || "").slice(0, 900),
+    ...(past.length
+      ? {
+          学员过去的学习记录: past.map((m) => ({
+            时间: String(m.at || "").slice(0, 10),
+            类型: m.kind || "学习",
+            技能: String(m.title || "").slice(0, 60),
+            摘要: String(m.snippet || m.text || "").slice(0, 140),
+          })),
+        }
+      : {}),
   });
   const out = await llmChat(
     [
       { role: "system", content: system },
       { role: "user", content: user },
     ],
-    { json: true, timeoutMs: TIMEOUT(), maxTokens: 350, config: cfg },
+    { json: true, schema: COACH_SCHEMA, schemaName: "lingjing_coach", timeoutMs: TIMEOUT(), maxTokens: 350, config: cfg },
   );
   if (!out) return null;
-  const obj = parseJsonLoose(out);
-  const hint = String(maskPII(obj?.hint || "")).trim().slice(0, 260);
+  const parsed = parseStructured(out, COACH_SCHEMA);
+  if (!parsed.ok) return null;
+  const hint = String(maskPII(parsed.value.hint || "")).trim().slice(0, 260);
   if (hint.length < 4) return null;
   if (!screenGeneratedText(hint).ok) return null;
   // 小模型有时会把学员原话抄回来当提示——这种情况视为失败，交给规则兜底
@@ -138,11 +155,12 @@ export async function llmQualityCheck({ title, card }) {
       { role: "system", content: system },
       { role: "user", content: user },
     ],
-    { json: true, timeoutMs: TIMEOUT(), maxTokens: 400, config: cfg },
+    { json: true, schema: QC_SCHEMA, schemaName: "lingjing_qc", timeoutMs: TIMEOUT(), maxTokens: 400, config: cfg },
   );
   if (!out) return null;
-  const obj = parseJsonLoose(out);
-  if (!obj || typeof obj !== "object") return null;
+  const parsed = parseStructured(out, QC_SCHEMA);
+  if (!parsed.ok) return null;
+  const obj = parsed.value;
   const normType = (t) => {
     const s = String(t || "");
     for (const k of ["隐私", "广告", "风险", "矛盾"]) if (s.includes(k)) return k;

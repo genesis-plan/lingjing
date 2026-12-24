@@ -327,5 +327,20 @@ select.text-input { appearance: auto; cursor: pointer; }
 .compliance-page h2:first-child { margin-top: 0; }
 .compliance-page ul { padding-left: 1.2em; }
 .compliance-page li { margin-bottom: 6px; }
+
+/* ===== 本机学习记忆（我的学习弹窗） ===== */
+.memory-box { margin-top: 20px; padding-top: 16px; border-top: 2px dashed var(--line); }
+.memory-box h3 { font-size: 19px; margin-bottom: 4px; }
+.memory-search-row { align-items: stretch; }
+.memory-search-row .text-input { flex: 1 1 240px; min-width: 180px; }
+.memory-search-row .ghost { min-height: 48px; font-size: 16px; padding: 8px 14px; }
+.memory-list { margin-top: 10px; }
+.memory-item { padding: 10px 12px; margin-bottom: 8px; border: 1px solid #d7e5e0; border-radius: 12px; background: #f8fcfa; font-size: 14px; line-height: 1.65; }
+.memory-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-bottom: 2px; }
+.memory-head b { color: #173b35; font-size: 15px; }
+.memory-kind { color: #0f5a50; background: #e7f4ef; border-radius: 999px; padding: 0 8px; font-size: 12px; }
+.memory-time { color: #6b7f7a; font-size: 12px; margin-left: auto; }
+.memory-match { color: #7a4a0b; background: #fdf0d8; border-radius: 999px; padding: 0 6px; margin-left: 4px; }
+.memory-item p { margin: 0; color: #36504b; word-break: break-word; }
 .compliance-page .muted { color: var(--muted); font-size: 16px; }
 .compliance-page a { color: var(--brand-dark); }
