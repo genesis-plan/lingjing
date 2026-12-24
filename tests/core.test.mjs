@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { updateBKT, predictCorrect } from "../core/bkt.mjs";
+import { updateBKT, predictCorrect, masteryInterval, binaryEntropy } from "../core/bkt.mjs";
+import { calibrationReport, linearSlope, CONFIDENCE_PROB } from "../core/calibration.mjs";
 import { reviewFSRS, retrievability } from "../core/fsrs.mjs";
 import { sampleBeta, chooseByThompson } from "../core/bandit.mjs";
 import { evaluateExplanation } from "../core/rubric.mjs";
@@ -771,4 +772,64 @@ test("结构化输出链路：json_schema 不被支持时自动降级 json_objec
     try { fs.unlinkSync(tmpUsage); } catch {}
     await new Promise((r) => srv.close(r));
   }
+});
+
+test("数学内核：Beta 可信区间随练习次数收窄；二元熵在 0.5 处最大", () => {
+  const few = masteryInterval({ bkt: { pKnown: 0.6, attempts: 1 } });
+  const many = masteryInterval({ bkt: { pKnown: 0.6, attempts: 20 } });
+  assert.ok(few.low < 0.6 && few.high > 0.6);
+  assert.ok(many.width < few.width, "练习越多，可信区间应越窄");
+  assert.ok(few.width > 0.6 && many.width < 0.5 && many.width < few.width / 2);
+  assert.ok(binaryEntropy(0.5) > 0.999 && binaryEntropy(0.5) <= 1.0001);
+  assert.ok(binaryEntropy(0.01) < 0.2);
+  assert.ok(few.entropyBits > 0.95 && few.entropyBits <= 1);
+});
+
+test("数学内核：Brier 校准识别高估、趋势回归与总体报告接入", () => {
+  const over = Array.from({ length: 4 }, (_, i) => ({
+    at: new Date(NOW.getTime() + i * 1000).toISOString(),
+    lessonId: "01-guahao",
+    score: 0.3,
+    grade: 1,
+    confidence: 3,
+  }));
+  const r = calibrationReport(over);
+  assert.equal(r.n, 4);
+  assert.ok(Math.abs(r.brier - 0.723) < 0.002, `brier=${r.brier}`);
+  assert.ok(r.bias > 0.8, "自评很有把握但没讲明白，bias 应为正");
+  assert.equal(r.label, "容易高估自己");
+  const b3 = r.buckets.find((b) => b.confidence === 3);
+  assert.equal(b3.count, 4);
+  assert.equal(b3.predicted, CONFIDENCE_PROB[3]);
+  assert.equal(b3.passRate, 0);
+
+  // 传授记录和 grade=0 不进入校准样本
+  assert.equal(calibrationReport([{ kind: "teach", score: 1, confidence: 3 }]).n, 0);
+  assert.equal(calibrationReport([{ lessonId: "x", score: 0, grade: 0, confidence: 2 }]).n, 0);
+
+  // 最小二乘趋势
+  assert.ok(Math.abs(linearSlope([0.2, 0.5, 0.8]) - 0.3) < 1e-9);
+  assert.ok(Math.abs(linearSlope([0.8, 0.5, 0.2]) + 0.3) < 1e-9);
+  assert.equal(linearSlope([0.5]), null);
+  const up = calibrationReport([
+    { lessonId: "a", score: 0.2, grade: 1, confidence: 1 },
+    { lessonId: "a", score: 0.5, grade: 2, confidence: 2 },
+    { lessonId: "a", score: 0.8, grade: 4, confidence: 2 },
+  ]);
+  assert.equal(up.trend.label, "上升");
+  assert.ok(up.trend.slope > 0.25);
+
+  // 接入 overallReport：每课带可信区间、记忆保持率，总报告带 calibration
+  const lessons = loadContent();
+  const state = newState("math-learner");
+  const lesson = lessons[0];
+  const full = lesson.keyPoints.map((k) => k.text).join("；") + "。先做这个，然后做那个，最后确认。";
+  submitExplanation(state, lesson, full, 2, NOW);
+  const all = overallReport(state, lessons, NOW);
+  assert.equal(all.calibration.n, 1);
+  assert.ok(all.averageRecall >= 0 && all.averageRecall <= 1);
+  const skill = all.skills[0];
+  assert.ok(skill.masteryInterval && skill.masteryInterval.low <= skill.mastery);
+  assert.ok(skill.masteryInterval.high >= skill.mastery);
+  assert.ok(skill.recall > 0.9, "刚讲完的课记忆保持率应接近 1");
 });

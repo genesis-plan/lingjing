@@ -7,10 +7,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { BKT_DEFAULTS, updateBKT, masteryOf, round } from "./bkt.mjs";
-import { reviewFSRS } from "./fsrs.mjs";
+import { BKT_DEFAULTS, updateBKT, masteryOf, masteryInterval, round } from "./bkt.mjs";
+import { reviewFSRS, currentRecall } from "./fsrs.mjs";
 import { chooseByThompson } from "./bandit.mjs";
 import { evaluateExplanation } from "./rubric.mjs";
+import { calibrationReport } from "./calibration.mjs";
 
 const ROOT_DIR = fileURLToPath(new URL("..", import.meta.url));
 const CONTENT_DIR = path.join(ROOT_DIR, "content", "lessons");
@@ -213,12 +214,15 @@ export function overallReport(state, lessons = loadContent(), now = new Date()) 
   const skills = learned.map((l) => {
     const s = state.skills[l.id];
     const dueMs = s.fsrs?.due ? new Date(s.fsrs.due).getTime() : null;
+    const recall = s.fsrs?.stability ? round(currentRecall(s.fsrs, now), 3) : 0;
     return {
       id: l.id,
       title: l.title,
       mastery: masteryOf(s),
+      masteryInterval: masteryInterval(s),
       attempts: s.attempts,
       lastScore: s.lastScore ?? null,
+      recall,
       dueAt: s.fsrs?.due || null,
       due: dueMs !== null && dueMs <= nowMs,
       intervalDays: s.fsrs?.intervalDays ?? 0,
@@ -229,6 +233,9 @@ export function overallReport(state, lessons = loadContent(), now = new Date()) 
   const avg = skills.length
     ? round(skills.reduce((sum, s) => sum + s.mastery, 0) / skills.length, 3)
     : 0;
+  const avgRecall = skills.length
+    ? round(skills.reduce((sum, s) => sum + s.recall, 0) / skills.length, 3)
+    : 0;
 
   return {
     learnerId: state.learnerId,
@@ -236,11 +243,13 @@ export function overallReport(state, lessons = loadContent(), now = new Date()) 
     learnedCount: learned.length,
     masteredCount: skills.filter((s) => s.mastery >= 0.8).length,
     averageMastery: avg,
+    averageRecall: avgRecall,
     dueCount: skills.filter((s) => s.due).length,
     due: skills.filter((s) => s.due).map((s) => ({ id: s.id, title: s.title, dueAt: s.dueAt })),
     weakest: skills.slice(0, 3),
     streakDays: calcStreak(state.history, now),
     historyCount: state.history.length,
+    calibration: calibrationReport(state.history),
     skills,
     taught: (state.taught || []).map((t) => ({
       id: t.id,

@@ -516,6 +516,72 @@ function setupVoice(btnId, textareaId, tipId) {
 
 /* ============ 通用：我的学习 ============ */
 
+function renderMathDashboard(r) {
+  const box = $("math-dashboard");
+  if (!box) return;
+  const c = r.calibration || {};
+  const skills = r.skills || [];
+  if (!r.learnedCount || !c.n) {
+    box.classList.add("hidden");
+    box.innerHTML = "";
+    return;
+  }
+  const pct = (x) => `${Math.round(Number(x || 0) * 100)}%`;
+  const brier = c.brier == null ? "—" : Number(c.brier).toFixed(3);
+  const bssText =
+    c.bss == null
+      ? ""
+      : c.bss >= 0
+        ? `比“按平均通过率瞎猜”准 ${Math.round(c.bss * 100)}%`
+        : "暂时还没超过“按平均通过率瞎猜”";
+  const avgRecall = r.averageRecall ?? 0;
+  const trend = c.trend || {};
+  const trendValue =
+    trend.slope == null ? "—" : `${trend.deltaPoints >= 0 ? "+" : ""}${trend.deltaPoints} 分/次`;
+  const trendSub =
+    trend.n >= 2 ? `最近 ${trend.n} 次复述 · ${trend.label}` : "再讲一次就能算出趋势";
+  const bucketsHtml = (c.buckets || [])
+    .map((b) => {
+      if (!b.count) {
+        return `<div class="math-bucket"><div class="math-bucket-head"><b>${esc(b.label)}</b><span>还没有记录</span></div></div>`;
+      }
+      const actual = Math.round((b.passRate || 0) * 100);
+      return `<div class="math-bucket">
+        <div class="math-bucket-head"><b>${esc(b.label)}</b><span>${b.count} 次 · 实际讲明白 ${pct(b.passRate)}</span></div>
+        <div class="math-bar-row"><span>自评</span><div class="math-bar-track"><div class="math-bar-fill" style="width:${Math.round(b.predicted * 100)}%"></div></div><em>${pct(b.predicted)}</em></div>
+        <div class="math-bar-row"><span>实际</span><div class="math-bar-track"><div class="math-bar-fill actual" style="width:${actual}%"></div></div><em>${pct(b.passRate)}</em></div>
+      </div>`;
+    })
+    .join("");
+  box.innerHTML = `
+    <h3>数学仪表盘</h3>
+    <p class="hint">不调用大模型：用 Brier 校准、Beta 可信区间、FSRS 遗忘曲线和最小二乘趋势，量化你的学习状态。</p>
+    <div class="math-grid">
+      <div class="math-card">
+        <div class="math-label">把握校准 · Brier 分数</div>
+        <div class="math-value">${brier}</div>
+        <div class="math-sub">${esc(c.label || "")} · 0 最好 · 共 ${c.n} 次复述${bssText ? `<br>${esc(bssText)}` : ""}</div>
+      </div>
+      <div class="math-card">
+        <div class="math-label">记忆保持率 · FSRS</div>
+        <div class="math-value">${pct(avgRecall)}</div>
+        <div class="math-sub">按遗忘曲线估算，现在平均还能记住多少；低于 70% 就该先复习。</div>
+      </div>
+      <div class="math-card">
+        <div class="math-label">最近趋势 · 最小二乘</div>
+        <div class="math-value">${trendValue}</div>
+        <div class="math-sub">${esc(trendSub)}</div>
+      </div>
+    </div>
+    <div class="math-calib">
+      <h4>自评把握 vs 实际讲明白</h4>
+      <div class="math-legend"><span><i class="dot predicted"></i>自评映射概率</span><span><i class="dot actual"></i>实际通过率</span></div>
+      ${bucketsHtml}
+      <p class="math-advice">${esc(c.advice || "")}</p>
+    </div>`;
+  box.classList.remove("hidden");
+}
+
 async function openOverall() {
   try {
     const r = await api(`/api/report?learner=${encodeURIComponent(learner)}`);
@@ -539,7 +605,12 @@ async function openOverall() {
           <ul class="skill-list">
             ${r.skills
               .map(
-                (s) => `<li><span>${esc(s.title)}</span><small>掌握 ${Math.round(s.mastery * 100)}%${s.due ? " · 该复习了" : ""}</small></li>`,
+                (s) => {
+                  const mi = s.masteryInterval || {};
+                  const band = mi.low != null ? `（95% 区间 ${Math.round(mi.low * 100)}–${Math.round(mi.high * 100)}%）` : "";
+                  const recall = s.recall != null && s.recall > 0 ? ` · 现在记住约 ${Math.round(s.recall * 100)}%` : "";
+                  return `<li><span>${esc(s.title)}</span><small>掌握 ${Math.round(s.mastery * 100)}%${band}${recall}${s.due ? " · 该复习了" : ""}</small></li>`;
+                },
               )
               .join("")}
           </ul>`;
@@ -559,6 +630,7 @@ async function openOverall() {
       }
       body.innerHTML = html;
     }
+    renderMathDashboard(r);
     $("modal-report").classList.remove("hidden");
     $("memory-query").value = "";
     await loadMemory("");

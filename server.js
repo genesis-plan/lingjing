@@ -64,7 +64,7 @@ const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const PUBLIC_DIR = path.join(ROOT, "public");
 const PORT = Number(process.env.PORT || 8080);
 const HOST = process.env.HOST || "127.0.0.1";
-const APP_VERSION = "2.8.0";
+const APP_VERSION = "2.9.0";
 const MAX_BODY_BYTES = 256 * 1024;
 
 // 安全响应头：禁止嗅探 / 禁止被第三方页面嵌入 / 只加载本站脚本 / 不泄露来源路径
@@ -237,6 +237,7 @@ const server = http.createServer(async (req, res) => {
           "默认本地离线，零费用；大模型失败自动退回确定性规则",
           "所有 AI 辅助生成内容统一标注「AI 辅助生成 · 仅供参考」",
           "评分、掌握度 BKT、复习排期 FSRS 由确定性引擎计算，AI 不改分",
+          "把握校准（Brier）、掌握度可信区间、记忆保持率与最小二乘趋势只在本机计算，用于反馈学习状态，不用于排名或对外提供",
           "技能库质检先跑确定性规则（隐私 / 广告 / 高风险断言），再叠加模型语义检查",
           "外部接口必须 https、自带自己的 API Key 并显式勾选同意；本软件不经手费用、不代收、不转售 API；本机地址允许 http",
           "每次调用只在本机记录 token 数与估算费用，不保存对话内容，以厂商账单为准",

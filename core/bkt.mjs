@@ -78,3 +78,38 @@ export function updateBKT(state = {}, evidence, params = BKT_DEFAULTS) {
 export function masteryOf(skillState) {
   return skillState?.bkt?.pKnown ?? BKT_DEFAULTS.pL0;
 }
+
+/**
+ * 二元信息熵 H(p) = -p·log2(p) - (1-p)·log2(1-p)，单位 bit。
+ * p=0.5 时最大（1 bit，最不确定）；越接近 0 或 1 越确定。
+ */
+export function binaryEntropy(pKnown) {
+  const p = clamp(Number(pKnown), 1e-6, 1 - 1e-6);
+  return -(p * Math.log2(p) + (1 - p) * Math.log2(1 - p));
+}
+
+/**
+ * 掌握度的不确定性：用 Beta 后验近似给出 95% 可信区间。
+ * 把 BKT 的 pKnown 当作后验均值，等效样本量 κ = attempts + 2（先验强度 2），
+ * 方差近似 p(1-p)/(κ+1)，标准误 SE=√方差，区间为 p ± 1.96·SE（截断到 [0,1]）。
+ * 说明：这是可解释的近似区间，不是精确的 Beta-Binomial 共轭后验；
+ * attempts 越少区间越宽，避免「只讲一次就以为稳了」。
+ */
+export function masteryInterval(skillState) {
+  const bkt = skillState?.bkt || {};
+  const p = clamp(Number(bkt.pKnown ?? BKT_DEFAULTS.pL0), 0.001, 0.999);
+  const attempts = Math.max(0, Number(bkt.attempts) || 0);
+  const kappa = attempts + 2;
+  const se = Math.sqrt((p * (1 - p)) / (kappa + 1));
+  const margin = 1.96 * se;
+  const low = clamp(p - margin, 0, 1);
+  const high = clamp(p + margin, 0, 1);
+  return {
+    p: round(p, 3),
+    se: round(se, 3),
+    low: round(low, 3),
+    high: round(high, 3),
+    width: round(high - low, 3),
+    entropyBits: round(binaryEntropy(p), 3),
+  };
+}
