@@ -52,7 +52,7 @@ function renderLesson() {
   $("lesson-kicker").textContent = `第 ${l.day} 天 · 约 ${l.minutes} 分钟`;
   $("lesson-title").textContent = l.title;
   $("lesson-hook").textContent = l.hook;
-  $("lesson-goal").textContent = "学完你能：" + l.goal;
+  $("lesson-goal").textContent = l.goal;
   $("teach").innerHTML = l.teach
     .map((b) => `<section><h3>${esc(b.h)}</h3><p>${esc(b.p)}</p></section>`)
     .join("");
